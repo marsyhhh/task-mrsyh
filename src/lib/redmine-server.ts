@@ -5,6 +5,7 @@ import {
   isRecord,
   isRedmineIssue,
   isRedmineIssueStatus,
+  isRedmineStatusClosed,
   type RedmineIssue,
   type RedmineIssueBucket,
   type RedmineIssueStatus,
@@ -29,6 +30,12 @@ export interface RedmineIssueListPage {
   issues: RedmineIssue[];
   totalCount: number;
 }
+
+export type RedmineIssuePageListener = (
+  filterIndex: number,
+  page: RedmineIssueListPage,
+  loadedCount: number,
+) => void;
 
 export type Result<T> = { value: T } | { error: NextResponse };
 
@@ -276,14 +283,32 @@ export function getIssueStatusIdsForBucket(
 ): { ids: string[]; missing: string[] } {
   if (bucket === "all") return { ids: ["*"], missing: [] };
 
+  if (bucket === "not-completed") {
+    if (statuses.length === 0) {
+      return { ids: [], missing: ["issue statuses"] };
+    }
+    return {
+      ids: statuses
+        .filter((status) => !isRedmineStatusClosed(status))
+        .map((status) => String(status.id)),
+      missing: [],
+    };
+  }
+
+  if (bucket === "completed") {
+    const closedStatuses = statuses.filter(isRedmineStatusClosed);
+    return {
+      ids: closedStatuses.map((status) => String(status.id)),
+      missing: closedStatuses.length === 0 ? ["Closed"] : [],
+    };
+  }
+
   const statusNameGroups =
     bucket === "new-task"
       ? [["New"], ["In Progress"], ["Pending"]]
       : bucket === "ready-to-test"
         ? [["Ready to test"]]
-        : bucket === "deploy"
-          ? [["Deploy", "Deployed"]]
-          : [["Closed"]];
+        : [["Deploy", "Deployed"]];
   const statusesByName = new Map(
     statuses.map((status) => [normalizeRedmineName(status.name), status]),
   );
@@ -395,6 +420,7 @@ export async function fetchAllIssues(
   context: RedmineContext,
   filter: Record<string, string>,
   signal?: AbortSignal,
+  onPage?: (page: RedmineIssueListPage, loadedCount: number) => void,
 ): Promise<Result<RedmineIssue[]>> {
   const issues: RedmineIssue[] = [];
   let totalCount = 0;
@@ -410,6 +436,7 @@ export async function fetchAllIssues(
     if ("error" in result) return result;
     issues.push(...result.value.issues);
     totalCount = result.value.totalCount;
+    onPage?.(result.value, issues.length);
   } while (issues.length < totalCount);
 
   return { value: issues };
@@ -419,9 +446,14 @@ export async function fetchOwnedIssues(
   context: RedmineContext,
   filters: Record<string, string>[],
   signal?: AbortSignal,
+  onPage?: RedmineIssuePageListener,
 ): Promise<Result<RedmineIssue[]>> {
   const results = await Promise.all(
-    filters.map((filter) => fetchAllIssues(context, filter, signal)),
+    filters.map((filter, filterIndex) =>
+      fetchAllIssues(context, filter, signal, (page, loadedCount) =>
+        onPage?.(filterIndex, page, loadedCount),
+      ),
+    ),
   );
   const failedResult = results.find(
     (result): result is { error: NextResponse } => "error" in result,

@@ -617,6 +617,124 @@ h1 {
   background: rgba(17, 18, 22, 0.85);
 }
 
+.weekly-chart-card {
+  margin-top: 20px;
+  border: 1px solid #25262c;
+  border-radius: 9px;
+  background: rgba(17, 18, 22, 0.85);
+  padding: 18px 20px 14px;
+}
+
+.weekly-chart-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.weekly-chart-header h2 {
+  margin: 0;
+  color: #e7e6ec;
+  font-size: 14px;
+  font-weight: 550;
+}
+
+.weekly-chart-header p {
+  margin: 6px 0 0;
+  color: #858791;
+  font-size: 12px;
+}
+
+.weekly-chart-filter {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 9px;
+  color: #90919b;
+  font-size: 12px;
+}
+
+.weekly-chart-filter select {
+  min-height: 34px;
+  max-width: min(320px, 55vw);
+  border: 1px solid #34313e;
+  border-radius: 6px;
+  background: #14151a;
+  color: #e7e6ec;
+  cursor: pointer;
+  padding: 0 10px;
+}
+
+.weekly-chart-filter select:focus-visible {
+  outline: 2px solid #a18bf8;
+  outline-offset: 2px;
+}
+
+.weekly-chart-figure {
+  margin: 17px 0 0;
+  overflow-x: auto;
+}
+
+.weekly-chart-svg {
+  display: block;
+  width: 100%;
+  min-width: 560px;
+  height: auto;
+  overflow: visible;
+}
+
+.weekly-chart-gridline {
+  stroke: #2a2b33;
+  stroke-dasharray: 4 5;
+  stroke-width: 1;
+}
+
+.weekly-chart-axis-label,
+.weekly-chart-date {
+  fill: #737580;
+  font-size: 11px;
+}
+
+.weekly-chart-line {
+  fill: none;
+  stroke: #ad98f5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 3;
+}
+
+.weekly-chart-point {
+  fill: #c4b5fd;
+  stroke: #15151b;
+  stroke-width: 2;
+}
+
+.weekly-chart-value,
+.weekly-chart-day {
+  fill: #d9d4e9;
+  font-size: 12px;
+}
+
+.weekly-chart-day {
+  font-weight: 600;
+}
+
+.weekly-chart-caption {
+  margin-top: 2px;
+  color: #858791;
+  font-size: 12px;
+  text-align: center;
+}
+
+.weekly-chart-empty {
+  display: grid;
+  min-height: 180px;
+  place-items: center;
+  color: #858791;
+  font-size: 13px;
+  text-align: center;
+}
+
 .section-heading {
   display: flex;
   min-height: 83px;
@@ -1398,6 +1516,19 @@ h1 {
   .section-heading {
     align-items: flex-start;
     padding: 15px 13px;
+  }
+  .weekly-chart-card {
+    padding: 15px 13px 12px;
+  }
+  .weekly-chart-header {
+    flex-direction: column;
+  }
+  .weekly-chart-filter {
+    justify-content: space-between;
+  }
+  .weekly-chart-filter select {
+    max-width: none;
+    flex: 1;
   }
   .notification-cta {
     max-width: 40px;

@@ -15,6 +15,11 @@ export interface RedmineIssueStatus {
   is_closed?: boolean;
 }
 
+export function isRedmineStatusClosed(status: RedmineIssueStatus) {
+  if (typeof status.is_closed === "boolean") return status.is_closed;
+  return status.name.normalize("NFC").trim().toLocaleLowerCase("en") === "closed";
+}
+
 export interface RedmineIssueStatusesResponse {
   statuses: RedmineIssueStatus[];
 }
@@ -23,6 +28,7 @@ export type RedmineIssueBucket =
   | "new-task"
   | "ready-to-test"
   | "deploy"
+  | "not-completed"
   | "completed"
   | "all";
 
@@ -145,6 +151,7 @@ export function isRedmineIssueBucketCounts(
     "new-task",
     "ready-to-test",
     "deploy",
+    "not-completed",
     "completed",
     "all",
   ];

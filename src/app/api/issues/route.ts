@@ -16,6 +16,7 @@ const VALID_BUCKETS = new Set<RedmineIssueBucket>([
   "new-task",
   "ready-to-test",
   "deploy",
+  "not-completed",
   "completed",
   "all",
 ]);
@@ -30,6 +31,7 @@ function errorResponse(message: string, status: number) {
 }
 
 export async function GET(request: Request) {
+  const requestStartedAt = Date.now();
   const searchParams = new URL(request.url).searchParams;
   const bucketParam = searchParams.get("bucket") ?? "new-task";
   const pageSize = Number(searchParams.get("pageSize") ?? "25");
@@ -149,6 +151,11 @@ export async function GET(request: Request) {
       offset,
       redmineBaseUrl,
     },
-    { headers: { "Cache-Control": "no-store, max-age=0" } },
+    {
+      headers: {
+        "Cache-Control": "no-store, max-age=0",
+        "Server-Timing": `issue-list;dur=${Date.now() - requestStartedAt}`,
+      },
+    },
   );
 }

@@ -4,6 +4,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -11,9 +12,8 @@ import {
 import {
   isRecord,
   isRedmineIssue,
-  isRedmineIssueBucketCounts,
   isRedmineIssueStatusesResponse,
-  isRedmineIssuesResponse,
+  isRedmineStatusClosed,
   issueUrl,
   type RedmineIssueBucket,
   type RedmineIssue,
@@ -24,6 +24,12 @@ import {
 const REDMINE_TARGET_USER_NAME = "Marsyah Fajar Muharam";
 const REDMINE_FOLLOW_UP_FIELD_ID = 11;
 const SUMMARY_TIME_ZONE = "Asia/Jakarta";
+const DEPLOYED_ALLOWED_STATUS_NAMES = [
+  "Feedback",
+  "Deployed",
+  "Closed",
+  "Test-Failed",
+];
 
 type IconName =
   | "grid"
@@ -39,11 +45,26 @@ type IconName =
   | "alert"
   | "arrow";
 
-type TrackedIssueRequest = {
-  key: string;
+type TrackedSnapshotRequest = {
   controller: AbortController;
   promise: Promise<boolean>;
 };
+
+type IssueSnapshotMessage =
+  | {
+      type: "start";
+      redmineBaseUrl: string;
+      statuses: RedmineIssueStatus[];
+    }
+  | {
+      type: "batch";
+      filterIndex: number;
+      issues: RedmineIssue[];
+      loadedCount: number;
+      totalCount: number;
+    }
+  | { type: "complete"; issueCount: number }
+  | { type: "error"; message: string };
 
 interface DailySummary {
   date: string;
@@ -51,6 +72,69 @@ interface DailySummary {
   openTasks: number;
   highPriorityTasks: number;
   closedTasks: number;
+}
+
+interface WeekdayTaskCount {
+  date: string;
+  weekday: string;
+  count: number;
+}
+
+function isIssueSnapshotMessage(
+  value: unknown,
+): value is IssueSnapshotMessage {
+  if (!isRecord(value) || typeof value.type !== "string") return false;
+  if (value.type === "start") {
+    return (
+      typeof value.redmineBaseUrl === "string" &&
+      isRedmineIssueStatusesResponse({ statuses: value.statuses })
+    );
+  }
+  if (value.type === "batch") {
+    return (
+      typeof value.filterIndex === "number" &&
+      Number.isSafeInteger(value.filterIndex) &&
+      (value.filterIndex === 0 || value.filterIndex === 1) &&
+      Array.isArray(value.issues) &&
+      value.issues.every(isRedmineIssue) &&
+      typeof value.loadedCount === "number" &&
+      Number.isSafeInteger(value.loadedCount) &&
+      typeof value.totalCount === "number" &&
+      Number.isSafeInteger(value.totalCount)
+    );
+  }
+  if (value.type === "complete") {
+    return (
+      typeof value.issueCount === "number" &&
+      Number.isSafeInteger(value.issueCount) &&
+      value.issueCount >= 0
+    );
+  }
+  return value.type === "error" && typeof value.message === "string";
+}
+
+function sortIssues(issues: RedmineIssue[]) {
+  return issues.sort(
+    (left, right) =>
+      Date.parse(right.updated_on) - Date.parse(left.updated_on) ||
+      right.id - left.id,
+  );
+}
+
+function mergeIssues(
+  existingIssues: RedmineIssue[],
+  incomingIssues: RedmineIssue[],
+) {
+  const issuesById = new Map(
+    existingIssues.map((issue) => [issue.id, issue]),
+  );
+  for (const issue of incomingIssues) {
+    const current = issuesById.get(issue.id);
+    if (!current || Date.parse(issue.updated_on) >= Date.parse(current.updated_on)) {
+      issuesById.set(issue.id, issue);
+    }
+  }
+  return sortIssues(Array.from(issuesById.values()));
 }
 
 function Icon({ name, size = 18 }: { name: IconName; size?: number }) {
@@ -166,7 +250,56 @@ function issueIsOwnedByTarget(issue: RedmineIssue) {
   );
 }
 
-function issueMatchesBucket(issue: RedmineIssue, bucket: RedmineIssueBucket) {
+function issueStatusIsClosed(
+  issue: RedmineIssue,
+  statuses: RedmineIssueStatus[],
+) {
+  const status = statuses.find(({ id }) => id === issue.status.id);
+  return status
+    ? isRedmineStatusClosed(status)
+    : issue.status.name.trim().toLocaleLowerCase("en") === "closed";
+}
+
+function normalizedStatusName(name: string) {
+  return name
+    .normalize("NFC")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toLocaleLowerCase("en");
+}
+
+function isCurrentlyDeployed(issue: RedmineIssue) {
+  return normalizedStatusName(issue.status.name) === "deployed";
+}
+
+function getStatusOptionsForIssue(
+  issue: RedmineIssue,
+  statuses: RedmineIssueStatus[],
+) {
+  if (!isCurrentlyDeployed(issue)) return statuses;
+
+  return statuses.filter((status) =>
+    DEPLOYED_ALLOWED_STATUS_NAMES.some(
+      (name) =>
+        normalizedStatusName(status.name) === normalizedStatusName(name),
+    ),
+  );
+}
+
+function getMissingDeployedStatusNames(statuses: RedmineIssueStatus[]) {
+  const availableNames = new Set(
+    statuses.map((status) => normalizedStatusName(status.name)),
+  );
+  return DEPLOYED_ALLOWED_STATUS_NAMES.filter(
+    (name) => !availableNames.has(normalizedStatusName(name)),
+  );
+}
+
+function issueMatchesBucket(
+  issue: RedmineIssue,
+  bucket: RedmineIssueBucket,
+  statuses: RedmineIssueStatus[],
+) {
   const status = issue.status.name.trim().toLocaleLowerCase("en");
   if (bucket === "new-task") {
     return (
@@ -176,7 +309,10 @@ function issueMatchesBucket(issue: RedmineIssue, bucket: RedmineIssueBucket) {
   }
   if (bucket === "ready-to-test") return status === "ready to test";
   if (bucket === "deploy") return ["deploy", "deployed"].includes(status);
-  if (bucket === "completed") return status === "closed";
+  if (bucket === "not-completed") {
+    return issueIsOwnedByTarget(issue) && !issueStatusIsClosed(issue, statuses);
+  }
+  if (bucket === "completed") return issueStatusIsClosed(issue, statuses);
   return issueIsOwnedByTarget(issue);
 }
 
@@ -191,6 +327,185 @@ function dateInTimeZone(value: string, timeZone: string) {
   }).formatToParts(date);
   const values = new Map(parts.map(({ type, value: part }) => [type, part]));
   return `${values.get("year")}-${values.get("month")}-${values.get("day")}`;
+}
+
+function getIssueBucketCounts(
+  issues: RedmineIssue[],
+  statuses: RedmineIssueStatus[],
+): RedmineIssueBucketCounts {
+  return {
+    "new-task": issues.filter((issue) =>
+      issueMatchesBucket(issue, "new-task", statuses),
+    ).length,
+    "ready-to-test": issues.filter((issue) =>
+      issueMatchesBucket(issue, "ready-to-test", statuses),
+    ).length,
+    deploy: issues.filter((issue) =>
+      issueMatchesBucket(issue, "deploy", statuses),
+    ).length,
+    "not-completed": issues.filter((issue) =>
+      issueMatchesBucket(issue, "not-completed", statuses),
+    ).length,
+    completed: issues.filter((issue) =>
+      issueMatchesBucket(issue, "completed", statuses),
+    ).length,
+    all: issues.filter((issue) => issueMatchesBucket(issue, "all", statuses))
+      .length,
+  };
+}
+
+function buildDailySummary(
+  issues: RedmineIssue[],
+  statuses: RedmineIssueStatus[],
+): DailySummary | null {
+  const today = dateInTimeZone(new Date().toISOString(), SUMMARY_TIME_ZONE);
+  const nonOpenStatusIds = new Set(
+    statuses
+      .filter((status) => status.is_closed === true)
+      .map((status) => status.id),
+  );
+  const closedStatusIds = new Set(
+    statuses
+      .filter((status) => status.name.trim().toLocaleLowerCase("en") === "closed")
+      .map((status) => status.id),
+  );
+  if (closedStatusIds.size === 0) return null;
+
+  const todaysIssues = issues.filter(
+    (issue) =>
+      issueIsAssignedToTarget(issue) &&
+      dateInTimeZone(issue.created_on, SUMMARY_TIME_ZONE) === today,
+  );
+  return {
+    date: today,
+    tasksCreatedToday: todaysIssues.length,
+    openTasks: todaysIssues.filter(
+      (issue) => !nonOpenStatusIds.has(issue.status.id),
+    ).length,
+    highPriorityTasks: todaysIssues.filter((issue) =>
+      /urgent|immediate|critical|high/i.test(issue.priority.name),
+    ).length,
+    closedTasks: todaysIssues.filter((issue) =>
+      closedStatusIds.has(issue.status.id),
+    ).length,
+  };
+}
+
+function addDaysToDateKey(dateKey: string, days: number) {
+  const date = new Date(`${dateKey}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+function getWeekStartDateKey(dateKey: string) {
+  const date = new Date(`${dateKey}T00:00:00.000Z`);
+  const daysSinceMonday = (date.getUTCDay() + 6) % 7;
+  return addDaysToDateKey(dateKey, -daysSinceMonday);
+}
+
+function getCurrentJakartaWeekStart() {
+  return getWeekStartDateKey(
+    dateInTimeZone(new Date().toISOString(), SUMMARY_TIME_ZONE),
+  );
+}
+
+function getAvailableWeekStarts(
+  assignedIssues: RedmineIssue[],
+  currentWeekStart: string,
+) {
+  if (!currentWeekStart) return [];
+
+  const createdDates = assignedIssues
+    .map((issue) => dateInTimeZone(issue.created_on, SUMMARY_TIME_ZONE))
+    .filter(Boolean);
+  const earliestDate = createdDates.sort()[0];
+  const earliestWeekStart = earliestDate
+    ? getWeekStartDateKey(earliestDate)
+    : currentWeekStart;
+  const oldestWeekStart =
+    earliestWeekStart > currentWeekStart
+      ? currentWeekStart
+      : earliestWeekStart;
+  const weekStarts: string[] = [];
+
+  for (
+    let weekStart = currentWeekStart;
+    weekStart >= oldestWeekStart;
+    weekStart = addDaysToDateKey(weekStart, -7)
+  ) {
+    weekStarts.push(weekStart);
+  }
+
+  return weekStarts;
+}
+
+function buildWeeklyTaskCounts(
+  assignedIssues: RedmineIssue[],
+  weekStart: string,
+): WeekdayTaskCount[] {
+  const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+  const dates = weekdays.map((_, index) =>
+    addDaysToDateKey(weekStart, index),
+  );
+  const counts = new Map(dates.map((date) => [date, 0]));
+
+  for (const issue of assignedIssues) {
+    const createdDate = dateInTimeZone(issue.created_on, SUMMARY_TIME_ZONE);
+    if (counts.has(createdDate)) {
+      counts.set(createdDate, (counts.get(createdDate) ?? 0) + 1);
+    }
+  }
+
+  return dates.map((date, index) => ({
+    date,
+    weekday: weekdays[index],
+    count: counts.get(date) ?? 0,
+  }));
+}
+
+function formatWeekRange(weekStart: string) {
+  const formatter = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  const monday = new Date(`${weekStart}T00:00:00.000Z`);
+  const friday = new Date(`${addDaysToDateKey(weekStart, 4)}T00:00:00.000Z`);
+  return `${formatter.format(monday)} – ${formatter.format(friday)}`;
+}
+
+function formatWeekdayDate(dateKey: string) {
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${dateKey}T00:00:00.000Z`));
+}
+
+function getWeeklyChartGeometry(counts: WeekdayTaskCount[]) {
+  const width = 720;
+  const left = 52;
+  const right = 28;
+  const top = 24;
+  const bottom = 190;
+  const maximum = Math.max(1, ...counts.map(({ count }) => count));
+  const tickValues = Array.from(
+    new Set([0, Math.ceil(maximum / 2), maximum]),
+  ).sort((leftValue, rightValue) => leftValue - rightValue);
+  const getY = (value: number) =>
+    top + ((maximum - value) / maximum) * (bottom - top);
+  const points = counts.map((item, index) => ({
+    ...item,
+    x: left + (index * (width - left - right)) / (counts.length - 1),
+    y: getY(item.count),
+  }));
+
+  return {
+    points,
+    tickValues: tickValues.map((value) => ({ value, y: getY(value) })),
+    polyline: points.map(({ x, y }) => `${x},${y}`).join(" "),
+  };
 }
 
 function millisecondsUntilJakartaMidnight() {
@@ -208,17 +523,6 @@ function millisecondsUntilJakartaMidnight() {
   );
   const jakartaOffset = 7 * 60 * 60 * 1000;
   return Math.max(nextUtcDate - jakartaOffset - Date.now(), 1_000);
-}
-
-function isDailySummary(value: unknown): value is DailySummary {
-  return (
-    isRecord(value) &&
-    typeof value.date === "string" &&
-    typeof value.tasksCreatedToday === "number" &&
-    typeof value.openTasks === "number" &&
-    typeof value.highPriorityTasks === "number" &&
-    typeof value.closedTasks === "number"
-  );
 }
 
 function priorityTone(priority: string) {
@@ -267,7 +571,7 @@ function formatDate(value: string) {
 }
 
 export default function Home() {
-  const [issues, setIssues] = useState<RedmineIssue[]>([]);
+  const [allIssues, setAllIssues] = useState<RedmineIssue[]>([]);
   const [redmineBaseUrl, setRedmineBaseUrl] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -276,12 +580,13 @@ export default function Home() {
   const [bucket, setBucket] = useState<RedmineIssueBucket>("new-task");
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(false);
+  const [snapshotComplete, setSnapshotComplete] = useState(false);
   const [issueCounts, setIssueCounts] =
     useState<RedmineIssueBucketCounts | null>(null);
-  const [countsError, setCountsError] = useState("");
   const [dailySummary, setDailySummary] = useState<DailySummary | null>(null);
   const [summaryError, setSummaryError] = useState("");
+  const [currentWeekStart, setCurrentWeekStart] = useState("");
+  const [selectedWeekStart, setSelectedWeekStart] = useState("");
   const [notificationPermission, setNotificationPermission] = useState<
     NotificationPermission | "unsupported"
   >("default");
@@ -302,23 +607,21 @@ export default function Home() {
   const [savingIssueId, setSavingIssueId] = useState<number | null>(null);
   const [saveError, setSaveError] = useState("");
   const [saveMessage, setSaveMessage] = useState("");
-  const activeDataKey = useRef<string | null>(null);
-  const issueListRequest = useRef<TrackedIssueRequest | null>(null);
-  const issueCountsRequest = useRef<Promise<void> | null>(null);
+  const snapshotRequest = useRef<TrackedSnapshotRequest | null>(null);
+  const snapshotBuilding = useRef<Map<number, RedmineIssue> | null>(null);
   const statusRequest = useRef<Promise<RedmineIssueStatus[]> | null>(null);
-  const summaryRequest = useRef<Promise<void> | null>(null);
   const permissionRequestStarted = useRef(false);
-  const issuesRef = useRef(issues);
-  const activeViewRef = useRef({ bucket, page, pageSize });
+  const allIssuesRef = useRef(allIssues);
+  const snapshotCompleteRef = useRef(snapshotComplete);
+  const statusOptionsRef = useRef(statusOptions);
   const notificationPermissionRef = useRef(notificationPermission);
-  const dailySummaryRef = useRef(dailySummary);
 
   useEffect(() => {
-    issuesRef.current = issues;
-    activeViewRef.current = { bucket, page, pageSize };
+    allIssuesRef.current = allIssues;
+    snapshotCompleteRef.current = snapshotComplete;
+    statusOptionsRef.current = statusOptions;
     notificationPermissionRef.current = notificationPermission;
-    dailySummaryRef.current = dailySummary;
-  }, [bucket, dailySummary, issues, notificationPermission, page, pageSize]);
+  }, [allIssues, notificationPermission, snapshotComplete, statusOptions]);
 
   useEffect(() => {
     let cancelled = false;
@@ -351,69 +654,136 @@ export default function Home() {
     };
   }, []);
 
-  const fetchIssues = useCallback(
+  const fetchSnapshot = useCallback(
     (manualRefresh = false): Promise<boolean> => {
-      const key = `${bucket}:${page}:${pageSize}`;
-      const currentRequest = issueListRequest.current;
-      if (
-        currentRequest?.key === key &&
-        !currentRequest.controller.signal.aborted
-      ) {
-        return currentRequest.promise;
+      const currentRequest = snapshotRequest.current;
+      if (currentRequest && !currentRequest.controller.signal.aborted) {
+        if (!manualRefresh) return currentRequest.promise;
+        currentRequest.controller.abort();
       }
-      currentRequest?.controller.abort();
 
       const controller = new AbortController();
-      const request = (async () => {
-        const keyChanged = activeDataKey.current !== key;
-        if (keyChanged) {
-          activeDataKey.current = key;
-          issuesRef.current = [];
-          setIssues([]);
-          setHasMore(false);
-          setError("");
-          setExpandedIssueId(null);
-          setRefreshing(false);
-          setLoading(true);
-        } else if (manualRefresh) {
-          setRefreshing(true);
-        } else {
-          setLoading(true);
-        }
+      const previousSnapshotComplete = snapshotCompleteRef.current;
+      const buildingIssues = new Map<number, RedmineIssue>();
+      snapshotBuilding.current = buildingIssues;
+      setError("");
+      setSnapshotComplete(previousSnapshotComplete);
+      if (allIssuesRef.current.length === 0) {
+        setLoading(true);
+        setRefreshing(false);
+        setIssueCounts(null);
+        setDailySummary(null);
+      } else {
+        setRefreshing(true);
+      }
 
+      const request = (async () => {
         try {
-          const searchParams = new URLSearchParams({
-            bucket,
-            page: String(page),
-            pageSize: String(pageSize),
-          });
-          const response = await fetch(`/api/issues?${searchParams}`, {
+          const response = await fetch("/api/issues/snapshot", {
             cache: "no-store",
             signal: controller.signal,
           });
-          const payload: unknown = await response.json();
-
           if (!response.ok) {
+            const payload: unknown = await response.json();
             const message =
-              typeof payload === "object" &&
-              payload !== null &&
-              "error" in payload &&
-              typeof payload.error === "string"
+              isRecord(payload) && typeof payload.error === "string"
                 ? payload.error
-                : "Tasks could not be loaded.";
+                : "The task snapshot could not be loaded.";
             throw new Error(message);
           }
-
-          if (!isRedmineIssuesResponse(payload)) {
-            throw new Error(
-              "The application returned an invalid task response.",
-            );
+          if (!response.body) {
+            throw new Error("The task snapshot stream is unavailable.");
           }
-          const data = payload;
-          issuesRef.current = data.issues;
-          setIssues(data.issues);
-          setHasMore(data.hasMore);
-          setRedmineBaseUrl(data.redmineBaseUrl);
+
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          let receivedStart = false;
+          let receivedComplete = false;
+
+          const processLine = (line: string) => {
+            if (!line.trim()) return;
+            let payload: unknown;
+            try {
+              payload = JSON.parse(line);
+            } catch {
+              throw new Error("The task snapshot returned invalid JSON.");
+            }
+            if (!isIssueSnapshotMessage(payload)) {
+              throw new Error("The task snapshot returned invalid data.");
+            }
+
+            if (payload.type === "start") {
+              receivedStart = true;
+              setRedmineBaseUrl(payload.redmineBaseUrl);
+              statusOptionsRef.current = payload.statuses;
+              setStatusOptions(payload.statuses);
+              return;
+            }
+            if (payload.type === "batch") {
+              if (!receivedStart) {
+                throw new Error("The task snapshot started without metadata.");
+              }
+              for (const issue of payload.issues) {
+                const current = buildingIssues.get(issue.id);
+                if (
+                  !current ||
+                  Date.parse(issue.updated_on) >=
+                    Date.parse(current.updated_on)
+                ) {
+                  buildingIssues.set(issue.id, issue);
+                }
+              }
+              allIssuesRef.current = mergeIssues(
+                allIssuesRef.current,
+                payload.issues,
+              );
+              setAllIssues(allIssuesRef.current);
+              return;
+            }
+            if (payload.type === "error") {
+              throw new Error(payload.message);
+            }
+            if (!receivedStart) {
+              throw new Error("The task snapshot ended without metadata.");
+            }
+            receivedComplete = true;
+          };
+
+          while (true) {
+            const { done, value } = await reader.read();
+            buffer += decoder.decode(value, { stream: !done });
+            const lines = buffer.split("\n");
+            buffer = lines.pop() ?? "";
+            for (const line of lines) processLine(line);
+            if (done) break;
+          }
+          if (buffer.trim()) processLine(buffer);
+          if (!receivedComplete) {
+            throw new Error("The task snapshot ended before it was complete.");
+          }
+
+          const completeIssues = sortIssues(
+            Array.from(buildingIssues.values()),
+          );
+          allIssuesRef.current = completeIssues;
+          setAllIssues(completeIssues);
+          setIssueCounts(
+            getIssueBucketCounts(
+              completeIssues,
+              statusOptionsRef.current ?? [],
+            ),
+          );
+          const summary = buildDailySummary(
+            completeIssues,
+            statusOptionsRef.current ?? [],
+          );
+          setDailySummary(summary);
+          setSummaryError(
+            summary ? "" : "Redmine did not return a Closed issue status.",
+          );
+          setSnapshotComplete(true);
+          snapshotCompleteRef.current = true;
           setLastUpdated(new Date().toISOString());
           setError("");
           return true;
@@ -424,127 +794,75 @@ export default function Home() {
               ? caught.message
               : "An error occurred while loading tasks.",
           );
+          if (previousSnapshotComplete) {
+            const currentIssues = allIssuesRef.current;
+            setIssueCounts(
+              getIssueBucketCounts(
+                currentIssues,
+                statusOptionsRef.current ?? [],
+              ),
+            );
+            const summary = buildDailySummary(
+              currentIssues,
+              statusOptionsRef.current ?? [],
+            );
+            setDailySummary(summary);
+            setSummaryError(
+              summary ? "" : "Redmine did not return a Closed issue status.",
+            );
+          }
           return false;
         } finally {
-          if (issueListRequest.current?.controller === controller) {
-            issueListRequest.current = null;
+          if (snapshotBuilding.current === buildingIssues) {
+            snapshotBuilding.current = null;
+          }
+          if (snapshotRequest.current?.controller === controller) {
+            snapshotRequest.current = null;
             setLoading(false);
             setRefreshing(false);
           }
         }
       })();
 
-      issueListRequest.current = { key, controller, promise: request };
+      snapshotRequest.current = { controller, promise: request };
       return request;
     },
-    [bucket, page, pageSize],
+    [],
   );
 
   useEffect(() => {
-    void fetchIssues();
-    return () => {
-      if (issueListRequest.current?.key === `${bucket}:${page}:${pageSize}`) {
-        issueListRequest.current.controller.abort();
-      }
-    };
-  }, [bucket, fetchIssues, page, pageSize]);
-
-  const fetchIssueCounts = useCallback((forceRefresh = false) => {
-    if (issueCountsRequest.current) return issueCountsRequest.current;
-
-    const request = (async () => {
-      try {
-        const endpoint = forceRefresh
-          ? "/api/issue-counts?refresh=1"
-          : "/api/issue-counts";
-        const response = await fetch(endpoint, { cache: "no-store" });
-        const payload: unknown = await response.json();
-        if (!response.ok) {
-          const message =
-            isRecord(payload) && typeof payload.error === "string"
-              ? payload.error
-              : "Task counts could not be loaded.";
-          throw new Error(message);
-        }
-        if (!isRecord(payload) || !isRedmineIssueBucketCounts(payload.counts)) {
-          throw new Error("The application returned invalid task counts.");
-        }
-        setIssueCounts(payload.counts);
-        setCountsError("");
-      } catch (caught) {
-        setCountsError(
-          caught instanceof Error
-            ? caught.message
-            : "Task counts could not be loaded.",
-        );
-      }
-    })();
-
-    const trackedRequest = request.finally(() => {
-      if (issueCountsRequest.current === trackedRequest) {
-        issueCountsRequest.current = null;
-      }
-    });
-    issueCountsRequest.current = trackedRequest;
-    return trackedRequest;
-  }, []);
-
-  useEffect(() => {
-    void fetchIssueCounts();
-  }, [fetchIssueCounts]);
-
-  const fetchDailySummary = useCallback(() => {
-    if (summaryRequest.current) return summaryRequest.current;
-
-    const request = (async () => {
-      try {
-        const response = await fetch("/api/summary", { cache: "no-store" });
-        const payload: unknown = await response.json();
-        if (!response.ok) {
-          const message =
-            isRecord(payload) && typeof payload.error === "string"
-              ? payload.error
-              : "Today's task summary could not be loaded.";
-          throw new Error(message);
-        }
-        if (!isDailySummary(payload)) {
-          throw new Error("The application returned an invalid daily summary.");
-        }
-        setDailySummary(payload);
-        setSummaryError("");
-      } catch (caught) {
-        setSummaryError(
-          caught instanceof Error
-            ? caught.message
-            : "Today's task summary could not be loaded.",
-        );
-      }
-    })();
-
-    const trackedRequest = request.finally(() => {
-      if (summaryRequest.current === trackedRequest) {
-        summaryRequest.current = null;
-      }
-    });
-    summaryRequest.current = trackedRequest;
-    return trackedRequest;
-  }, []);
-
-  useEffect(() => {
-    void fetchDailySummary();
-  }, [fetchDailySummary]);
+    void fetchSnapshot();
+    return () => snapshotRequest.current?.controller.abort();
+  }, [fetchSnapshot]);
 
   useEffect(() => {
     let timer: number;
+    const initialWeekTimer = window.setTimeout(
+      () => setCurrentWeekStart(getCurrentJakartaWeekStart()),
+      0,
+    );
     const scheduleNextDay = () => {
       timer = window.setTimeout(() => {
-        void fetchDailySummary();
+        setCurrentWeekStart(getCurrentJakartaWeekStart());
+        if (snapshotCompleteRef.current) {
+          const summary = buildDailySummary(
+            allIssuesRef.current,
+            statusOptionsRef.current ?? [],
+          );
+          setDailySummary(summary);
+          setSummaryError(
+            summary ? "" : "Redmine did not return a Closed issue status.",
+          );
+        }
         scheduleNextDay();
       }, millisecondsUntilJakartaMidnight());
     };
     scheduleNextDay();
-    return () => window.clearTimeout(timer);
-  }, [fetchDailySummary]);
+    return () => {
+      window.clearTimeout(initialWeekTimer);
+      window.clearTimeout(timer);
+    };
+  }, []);
 
   useEffect(() => {
     const eventSource = new EventSource("/api/events");
@@ -574,38 +892,33 @@ export default function Home() {
 
       const changedIssues = payload.issues;
       const eventRedmineBaseUrl = payload.redmineBaseUrl;
-      const activeView = activeViewRef.current;
       setLiveConnection("connected");
       setLiveError("");
       setRedmineBaseUrl(eventRedmineBaseUrl);
       setLastUpdated(new Date().toISOString());
-      void fetchIssueCounts(true);
-      const nextIssues = [...issuesRef.current];
-      let addedIssue = false;
-      for (const issue of changedIssues) {
-        const index = nextIssues.findIndex(
-          (current) => current.id === issue.id,
-        );
-        if (!issueMatchesBucket(issue, activeView.bucket)) {
-          if (index >= 0) nextIssues.splice(index, 1);
-          continue;
-        }
-        if (index >= 0) nextIssues[index] = issue;
-        else if (activeView.page === 1) {
-          nextIssues.unshift(issue);
-          addedIssue = true;
+      const nextIssues = mergeIssues(allIssuesRef.current, changedIssues);
+      allIssuesRef.current = nextIssues;
+      if (snapshotBuilding.current) {
+        const buildingIssues = Array.from(snapshotBuilding.current.values());
+        const mergedBuilding = mergeIssues(buildingIssues, changedIssues);
+        snapshotBuilding.current.clear();
+        for (const issue of mergedBuilding) {
+          snapshotBuilding.current.set(issue.id, issue);
         }
       }
-      nextIssues.sort(
-        (left, right) =>
-          Date.parse(right.updated_on) - Date.parse(left.updated_on) ||
-          right.id - left.id,
-      );
-      const nextPageIssues = nextIssues.slice(0, activeView.pageSize);
-      issuesRef.current = nextPageIssues;
-      setIssues(nextPageIssues);
-      if (addedIssue && nextIssues.length > activeView.pageSize) {
-        setHasMore(true);
+      setAllIssues(nextIssues);
+      if (snapshotCompleteRef.current) {
+        setIssueCounts(
+          getIssueBucketCounts(nextIssues, statusOptionsRef.current ?? []),
+        );
+        const summary = buildDailySummary(
+          nextIssues,
+          statusOptionsRef.current ?? [],
+        );
+        setDailySummary(summary);
+        setSummaryError(
+          summary ? "" : "Redmine did not return a Closed issue status.",
+        );
       }
 
       if (notificationPermissionRef.current === "granted") {
@@ -625,18 +938,6 @@ export default function Home() {
           };
         }
       }
-
-      const currentSummary = dailySummaryRef.current;
-      if (
-        currentSummary &&
-        changedIssues.some(
-          (issue) =>
-            dateInTimeZone(issue.created_on, SUMMARY_TIME_ZONE) ===
-            currentSummary.date,
-        )
-      ) {
-        void fetchDailySummary();
-      }
     });
     eventSource.addEventListener("issue-error", (event) => {
       try {
@@ -654,7 +955,50 @@ export default function Home() {
     });
 
     return () => eventSource.close();
-  }, [fetchDailySummary, fetchIssueCounts]);
+  }, []);
+
+  const bucketIssues = useMemo(
+    () =>
+      sortIssues(
+        allIssues.filter((issue) =>
+          issueMatchesBucket(issue, bucket, statusOptions ?? []),
+        ),
+      ),
+    [allIssues, bucket, statusOptions],
+  );
+  const lastPage = Math.max(1, Math.ceil(bucketIssues.length / pageSize));
+  const currentPage = Math.min(page, lastPage);
+  const issues = useMemo(
+    () =>
+      bucketIssues.slice(
+        (currentPage - 1) * pageSize,
+        currentPage * pageSize,
+      ),
+    [bucketIssues, currentPage, pageSize],
+  );
+  const hasMore = currentPage < lastPage;
+  const assignedIssuesForChart = useMemo(
+    () => allIssues.filter(issueIsAssignedToTarget),
+    [allIssues],
+  );
+  const weekStarts = useMemo(
+    () => getAvailableWeekStarts(assignedIssuesForChart, currentWeekStart),
+    [assignedIssuesForChart, currentWeekStart],
+  );
+  const selectedChartWeek = weekStarts.includes(selectedWeekStart)
+    ? selectedWeekStart
+    : currentWeekStart;
+  const weeklyTaskCounts = useMemo(
+    () =>
+      selectedChartWeek
+        ? buildWeeklyTaskCounts(assignedIssuesForChart, selectedChartWeek)
+        : [],
+    [assignedIssuesForChart, selectedChartWeek],
+  );
+  const weeklyChartGeometry = useMemo(
+    () => getWeeklyChartGeometry(weeklyTaskCounts),
+    [weeklyTaskCounts],
+  );
 
   const loadStatusOptions = useCallback(() => {
     if (statusOptions) return Promise.resolve(statusOptions);
@@ -727,6 +1071,15 @@ export default function Home() {
       return;
     }
 
+    const selectedStatus = getStatusOptionsForIssue(
+      issue,
+      statusOptions ?? [],
+    ).find((status) => status.id === selectedStatusId);
+    if (!selectedStatus) {
+      setSaveError("Choose a status available for this task.");
+      return;
+    }
+
     setSavingIssueId(issue.id);
     setSaveError("");
     setSaveMessage("");
@@ -750,11 +1103,38 @@ export default function Home() {
         throw new Error(message);
       }
 
-      const pendingRequest = issueListRequest.current?.promise;
-      if (pendingRequest) await pendingRequest;
-      await fetchIssues(false);
-      await fetchDailySummary();
-      await fetchIssueCounts(true);
+      const updatedIssue: RedmineIssue = {
+        ...issue,
+        status: { id: selectedStatus.id, name: selectedStatus.name },
+        updated_on: new Date().toISOString(),
+      };
+      const nextIssues = mergeIssues(allIssuesRef.current, [updatedIssue]);
+      allIssuesRef.current = nextIssues;
+      if (snapshotBuilding.current) {
+        const buildingIssues = mergeIssues(
+          Array.from(snapshotBuilding.current.values()),
+          [updatedIssue],
+        );
+        snapshotBuilding.current.clear();
+        for (const buildingIssue of buildingIssues) {
+          snapshotBuilding.current.set(buildingIssue.id, buildingIssue);
+        }
+      }
+      setAllIssues(nextIssues);
+      if (snapshotCompleteRef.current) {
+        setIssueCounts(
+          getIssueBucketCounts(nextIssues, statusOptionsRef.current ?? []),
+        );
+        const summary = buildDailySummary(
+          nextIssues,
+          statusOptionsRef.current ?? [],
+        );
+        setDailySummary(summary);
+        setSummaryError(
+          summary ? "" : "Redmine did not return a Closed issue status.",
+        );
+      }
+      setLastUpdated(updatedIssue.updated_on);
       setNote("");
       setSaveMessage(
         note.trim()
@@ -792,23 +1172,19 @@ export default function Home() {
     <main className="app-shell">
       <section className="main-panel" id="tickets">
         <div className="content">
-          {/* <div className="welcome-row">
+          <div className="welcome-row">
             <button
               className="button button-secondary refresh-button"
               type="button"
-              onClick={() => {
-                void fetchIssues(true);
-                void fetchIssueCounts(true);
-                void fetchDailySummary();
-              }}
+              onClick={() => void fetchSnapshot(true)}
               disabled={refreshing || loading}
             >
               <span className={refreshing ? "spin" : ""}>
                 <Icon name="refresh" size={16} />
               </span>
-              Refresh
+              Refresh all tasks
             </button>
-          </div> */}
+          </div>
 
           <div className="stats-grid">
             <article className="stat-card">
@@ -904,9 +1280,10 @@ export default function Home() {
                 {summaryError}
               </div>
             )}
-            {countsError && (
-              <div className="notice warning-notice" role="status">
-                Task tab counts could not be loaded: {countsError}
+            {loading && issues.length > 0 && (
+              <div className="notice info-notice" role="status">
+                Showing tasks as they arrive. Tab counts will be complete when
+                the full snapshot finishes loading.
               </div>
             )}
             {notificationPermission === "denied" && (
@@ -933,7 +1310,7 @@ export default function Home() {
                 <span>
                   {error}
                   {issues.length > 0 && lastUpdated
-                    ? ` Showing the last successfully loaded data from ${relativeTime(lastUpdated)}. The app will retry automatically.`
+                    ? ` Showing the last successfully loaded data from ${relativeTime(lastUpdated)}.`
                     : ""}
                 </span>
               </div>
@@ -955,6 +1332,7 @@ export default function Home() {
                     ["new-task", "New task"],
                     ["ready-to-test", "Ready to test"],
                     ["deploy", "Deploy"],
+                    ["not-completed", "Not Completed"],
                     ["completed", "Completed"],
                     ["all", "All"],
                   ] as const satisfies readonly [RedmineIssueBucket, string][]
@@ -988,15 +1366,17 @@ export default function Home() {
                         : ""
                   }`}
                 />
-                {liveConnection === "connected"
-                  ? `Live updates · Redmine checked every 60 sec${lastUpdated ? ` · Updated ${relativeTime(lastUpdated)}` : ""}`
-                  : liveConnection === "reconnecting"
-                    ? "Reconnecting live updates..."
-                    : refreshing
-                      ? "Refreshing tasks..."
-                      : error
-                        ? "Not connected"
-                        : "Connecting"}
+                {loading
+                  ? "Loading all task data..."
+                  : refreshing
+                    ? "Refreshing all task data..."
+                    : liveConnection === "connected"
+                      ? `Live updates · Redmine checked every 60 sec${lastUpdated ? ` · Updated ${relativeTime(lastUpdated)}` : ""}`
+                      : liveConnection === "reconnecting"
+                        ? "Reconnecting live updates..."
+                        : error
+                          ? "Not connected"
+                          : "Connecting"}
               </div>
             </div>
 
@@ -1020,7 +1400,7 @@ export default function Home() {
                       <td className="empty-cell loading-cell" colSpan={6}>
                         <span className="table-loader" role="status">
                           <span className="table-spinner" />
-                          <span>Loading tasks...</span>
+                          <span>Loading all task data...</span>
                         </span>
                       </td>
                     </tr>
@@ -1033,8 +1413,24 @@ export default function Home() {
                       </td>
                     </tr>
                   ) : (
-                    issues.map((issue) => (
-                      <Fragment key={issue.id}>
+                    issues.map((issue) => {
+                      const issueStatusOptions = getStatusOptionsForIssue(
+                        issue,
+                        statusOptions ?? [],
+                      );
+                      const missingDeployedStatusNames =
+                        isCurrentlyDeployed(issue) && statusOptions
+                          ? getMissingDeployedStatusNames(statusOptions)
+                          : [];
+                      const selectedStatusIsAvailable =
+                        issueStatusOptions.some(
+                          (status) =>
+                            status.id ===
+                            (selectedStatusId ?? issue.status.id),
+                        );
+
+                      return (
+                        <Fragment key={issue.id}>
                         <tr>
                           <td>
                             <div className="ticket-cell">
@@ -1139,10 +1535,10 @@ export default function Home() {
                                       }
                                       disabled={
                                         statusOptionsLoading ||
-                                        !statusOptions?.length
+                                        !issueStatusOptions.length
                                       }
                                     >
-                                      {statusOptions?.map((status) => (
+                                      {issueStatusOptions.map((status) => (
                                         <option
                                           key={status.id}
                                           value={status.id}
@@ -1152,6 +1548,16 @@ export default function Home() {
                                       ))}
                                     </select>
                                   </label>
+                                  {missingDeployedStatusNames.length > 0 && (
+                                    <div
+                                      className="editor-feedback error"
+                                      role="alert"
+                                    >
+                                      Redmine is missing these expected
+                                      statuses:{" "}
+                                      {missingDeployedStatusNames.join(", ")}.
+                                    </div>
+                                  )}
                                   <label className="editor-field">
                                     <span>
                                       Public note <b>Optional</b>
@@ -1200,7 +1606,8 @@ export default function Home() {
                                     type="submit"
                                     disabled={
                                       savingIssueId === issue.id ||
-                                      !statusOptions?.length
+                                      !issueStatusOptions.length ||
+                                      !selectedStatusIsAvailable
                                     }
                                   >
                                     {savingIssueId === issue.id
@@ -1212,8 +1619,9 @@ export default function Home() {
                             </td>
                           </tr>
                         )}
-                      </Fragment>
-                    ))
+                        </Fragment>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -1221,7 +1629,9 @@ export default function Home() {
                 <div className="table-loading-overlay" role="status">
                   <span className="table-spinner" />
                   <span>
-                    {refreshing ? "Refreshing tasks..." : "Loading tasks..."}
+                    {refreshing
+                      ? "Refreshing all task data..."
+                      : "Loading all task data..."}
                   </span>
                 </div>
               )}
@@ -1250,17 +1660,17 @@ export default function Home() {
                 <button
                   className="pagination-button"
                   type="button"
-                  disabled={page === 1 || loading}
-                  onClick={() => setPage((current) => Math.max(1, current - 1))}
+                  disabled={currentPage === 1}
+                  onClick={() => setPage(currentPage - 1)}
                 >
                   Previous
                 </button>
-                <span className="page-number">Page {page}</span>
+                <span className="page-number">Page {currentPage}</span>
                 <button
                   className="pagination-button"
                   type="button"
-                  disabled={!hasMore || loading}
-                  onClick={() => setPage((current) => current + 1)}
+                  disabled={!hasMore}
+                  onClick={() => setPage(currentPage + 1)}
                 >
                   Next
                 </button>
@@ -1274,6 +1684,132 @@ export default function Home() {
                   : "Waiting for Redmine"}
               </span>
             </div>
+          </section>
+
+          <section
+            className="weekly-chart-card"
+            aria-labelledby="weekly-chart-heading"
+          >
+            <div className="weekly-chart-header">
+              <div>
+                <h2 id="weekly-chart-heading">Tasks created per day</h2>
+                <p>Currently assigned to you · Monday–Friday · Jakarta time</p>
+              </div>
+              <label className="weekly-chart-filter">
+                <span>Week</span>
+                <select
+                  aria-label="Select chart week"
+                  value={weekStarts.length > 0 ? selectedChartWeek : ""}
+                  onChange={(event) => setSelectedWeekStart(event.target.value)}
+                  disabled={!snapshotComplete || weekStarts.length === 0}
+                >
+                  {weekStarts.length === 0 ? (
+                    <option value="">Loading weeks...</option>
+                  ) : (
+                    weekStarts.map((weekStart) => (
+                      <option key={weekStart} value={weekStart}>
+                        {weekStart === currentWeekStart ? "This week · " : ""}
+                        {formatWeekRange(weekStart)}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </label>
+            </div>
+            {!snapshotComplete || !selectedChartWeek ? (
+              <div className="weekly-chart-empty" role="status">
+                {error
+                  ? "The chart will be available when task data has loaded."
+                  : "Loading task history for the chart..."}
+              </div>
+            ) : (
+              <figure className="weekly-chart-figure">
+                <svg
+                  className="weekly-chart-svg"
+                  viewBox="0 0 720 255"
+                  role="img"
+                  aria-labelledby="weekly-chart-svg-title weekly-chart-svg-description"
+                >
+                  <title id="weekly-chart-svg-title">
+                    Tasks created each weekday
+                  </title>
+                  <desc id="weekly-chart-svg-description">
+                    {weeklyTaskCounts
+                      .map(
+                        ({ weekday, count }) =>
+                          `${weekday}: ${count} ${count === 1 ? "task" : "tasks"}`,
+                      )
+                      .join(". ")}
+                  </desc>
+                  {weeklyChartGeometry.tickValues.map(({ value, y }) => (
+                    <g key={value}>
+                      <line
+                        className="weekly-chart-gridline"
+                        x1="52"
+                        x2="692"
+                        y1={y}
+                        y2={y}
+                      />
+                      <text
+                        className="weekly-chart-axis-label"
+                        x="40"
+                        y={y + 4}
+                        textAnchor="end"
+                      >
+                        {value}
+                      </text>
+                    </g>
+                  ))}
+                  <polyline
+                    className="weekly-chart-line"
+                    points={weeklyChartGeometry.polyline}
+                  />
+                  {weeklyChartGeometry.points.map((point) => (
+                    <g key={point.date}>
+                      <circle
+                        className="weekly-chart-point"
+                        cx={point.x}
+                        cy={point.y}
+                        r="5"
+                      >
+                        <title>
+                          {`${point.weekday}, ${formatWeekdayDate(point.date)}: ${point.count} ${point.count === 1 ? "task" : "tasks"}`}
+                        </title>
+                      </circle>
+                      <text
+                        className="weekly-chart-value"
+                        x={point.x}
+                        y={Math.max(point.y - 12, 12)}
+                        textAnchor="middle"
+                      >
+                        {point.count}
+                      </text>
+                      <text
+                        className="weekly-chart-day"
+                        x={point.x}
+                        y="220"
+                        textAnchor="middle"
+                      >
+                        {point.weekday.slice(0, 3)}
+                      </text>
+                      <text
+                        className="weekly-chart-date"
+                        x={point.x}
+                        y="240"
+                        textAnchor="middle"
+                      >
+                        {formatWeekdayDate(point.date)}
+                      </text>
+                    </g>
+                  ))}
+                </svg>
+                <figcaption className="weekly-chart-caption">
+                  {formatWeekRange(selectedChartWeek)} ·{" "}
+                  {weeklyTaskCounts.reduce((total, item) => total + item.count, 0)}{" "}
+                  tasks created
+                </figcaption>
+              </figure>
+            )}
           </section>
 
           <footer className="page-footer">

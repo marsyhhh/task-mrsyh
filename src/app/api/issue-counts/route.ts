@@ -15,6 +15,7 @@ const buckets: RedmineIssueBucket[] = [
   "new-task",
   "ready-to-test",
   "deploy",
+  "not-completed",
   "completed",
   "all",
 ];
