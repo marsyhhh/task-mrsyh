@@ -116,7 +116,7 @@ a {
 .workspace-label {
   margin: 46px 9px 13px;
   color: #5f606b;
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 1.15px;
 }
@@ -162,7 +162,7 @@ a {
 
 .nav-count {
   color: #696a75;
-  font-size: 11px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -204,13 +204,13 @@ a {
 
 .connection-card strong {
   color: #d7d7de;
-  font-size: 11px;
+  font-size: 14px;
   font-weight: 550;
 }
 
 .connection-card span:not(.connection-dot) {
   color: #777984;
-  font-size: 10px;
+  font-size: 13px;
 }
 
 .connection-dot,
@@ -260,7 +260,7 @@ a {
   border-radius: 50%;
   background: linear-gradient(145deg, #373044, #24212d);
   color: #d6c9ff;
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 700;
   letter-spacing: 0.2px;
 }
@@ -275,7 +275,7 @@ a {
 .profile-copy strong {
   overflow: hidden;
   color: #ceced4;
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 550;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -284,7 +284,7 @@ a {
 .profile-copy span {
   overflow: hidden;
   color: #777984;
-  font-size: 9px;
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -318,7 +318,7 @@ a {
 .breadcrumbs {
   gap: 10px;
   color: #767883;
-  font-size: 11px;
+  font-size: 14px;
 }
 
 .breadcrumbs strong {
@@ -355,7 +355,7 @@ a {
   outline: 0;
   background: transparent;
   color: var(--text);
-  font-size: 11px;
+  font-size: 14px;
 }
 
 .search-box input::placeholder {
@@ -371,7 +371,7 @@ a {
   border: 1px solid #303139;
   border-radius: 4px;
   color: #737580;
-  font-size: 10px;
+  font-size: 13px;
 }
 
 .icon-button {
@@ -416,7 +416,7 @@ a {
 }
 
 .content {
-  width: min(1120px, 100%);
+  width: min(1320px, 100%);
   margin: 0 auto;
   padding: 44px clamp(24px, 4vw, 58px) 25px;
 }
@@ -435,7 +435,7 @@ a {
   gap: 8px;
   margin-bottom: 12px;
   color: #8f81bc;
-  font-size: 9px;
+  font-size: 12px;
   font-weight: 650;
   letter-spacing: 1.2px;
 }
@@ -449,7 +449,7 @@ a {
 h1 {
   margin: 0;
   color: #f0eff4;
-  font-size: clamp(26px, 3vw, 34px);
+  font-size: clamp(29px, 3vw, 37px);
   font-weight: 550;
   letter-spacing: -1.25px;
   line-height: 1.2;
@@ -458,7 +458,7 @@ h1 {
 .welcome-copy {
   margin: 9px 0 0;
   color: #858690;
-  font-size: 12px;
+  font-size: 15px;
 }
 
 .button {
@@ -470,7 +470,7 @@ h1 {
   border: 1px solid transparent;
   border-radius: 6px;
   cursor: pointer;
-  font-size: 11px;
+  font-size: 14px;
   font-weight: 550;
   transition:
     border-color 150ms ease,
@@ -537,7 +537,7 @@ h1 {
 
 .stat-label {
   color: #90919b;
-  font-size: 10px;
+  font-size: 13px;
 }
 
 .stat-icon {
@@ -576,7 +576,7 @@ h1 {
 .stat-value {
   margin-top: 8px;
   color: #eeedf3;
-  font-size: 25px;
+  font-size: 28px;
   font-weight: 550;
   letter-spacing: -0.8px;
   line-height: 1;
@@ -589,7 +589,7 @@ h1 {
   gap: 6px;
   margin-top: 10px;
   color: #70717a;
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .stat-dot {
@@ -649,14 +649,14 @@ h1 {
   border-radius: 5px;
   background: #1b1c21;
   color: #a7a7b0;
-  font-size: 9px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
 .section-heading p {
   margin: 6px 0 0;
   color: #777983;
-  font-size: 10px;
+  font-size: 13px;
 }
 
 .notification-cta {
@@ -676,7 +676,7 @@ h1 {
   align-items: center;
   gap: 7px;
   color: #8d89a0;
-  font-size: 9px;
+  font-size: 12px;
   white-space: nowrap;
 }
 
@@ -688,7 +688,7 @@ h1 {
   border: 1px solid;
   border-radius: 6px;
   padding: 9px 11px;
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.5;
 }
 
@@ -733,7 +733,7 @@ h1 {
   background: transparent;
   color: #747680;
   cursor: pointer;
-  font-size: 10px;
+  font-size: 13px;
   white-space: nowrap;
   transition: color 150ms ease;
 }
@@ -769,7 +769,7 @@ h1 {
   align-items: center;
   gap: 7px;
   color: #696b75;
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .live-dot {
@@ -800,7 +800,7 @@ h1 {
   height: 38px;
   background: #131419;
   color: #62646e;
-  font-size: 8px;
+  font-size: 11px;
   font-weight: 650;
   letter-spacing: 0.8px;
   padding: 0 12px;
@@ -820,7 +820,7 @@ h1 {
   height: 60px;
   border-top: 1px solid #202127;
   color: #9798a1;
-  font-size: 10px;
+  font-size: 13px;
   padding: 0 12px;
 }
 
@@ -849,7 +849,7 @@ h1 {
 
 .ticket-id {
   color: #8d7dc0;
-  font-size: 9px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -861,9 +861,9 @@ h1 {
 
 .ticket-main strong {
   overflow: hidden;
-  max-width: 320px;
+  max-width: 520px;
   color: #d7d6de;
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 500;
   text-overflow: ellipsis;
 }
@@ -883,7 +883,10 @@ h1 {
   background: transparent;
   color: #737580;
   cursor: pointer;
-  transition: background 140ms ease, color 140ms ease, transform 140ms ease;
+  transition:
+    background 140ms ease,
+    color 140ms ease,
+    transform 140ms ease;
 }
 
 .detail-toggle:hover,
@@ -921,14 +924,14 @@ h1 {
 .detail-eyebrow {
   margin-bottom: 10px;
   color: #9185b4;
-  font-size: 8px;
+  font-size: 11px;
   font-weight: 650;
   letter-spacing: 0.9px;
 }
 
 .description-content {
   color: #b7b7c0;
-  font-size: 11px;
+  font-size: 14px;
   line-height: 1.75;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -946,7 +949,7 @@ h1 {
 
 .editor-title {
   color: #e2e0e9;
-  font-size: 11px;
+  font-size: 14px;
   font-weight: 600;
 }
 
@@ -954,7 +957,7 @@ h1 {
   display: grid;
   gap: 6px;
   color: #92939c;
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .editor-field > span {
@@ -965,7 +968,7 @@ h1 {
 
 .editor-field b {
   color: #c9908d;
-  font-size: 8px;
+  font-size: 11px;
   font-weight: 500;
 }
 
@@ -977,7 +980,7 @@ h1 {
   outline: 0;
   background: #17181d;
   color: #d7d6de;
-  font-size: 10px;
+  font-size: 13px;
   padding: 8px 9px;
 }
 
@@ -1004,7 +1007,7 @@ h1 {
 .workflow-hint {
   margin: -4px 0 0;
   color: #737580;
-  font-size: 9px;
+  font-size: 12px;
   line-height: 1.5;
 }
 
@@ -1013,7 +1016,7 @@ h1 {
   border-radius: 5px;
   background: #1b1921;
   color: #b9b0d1;
-  font-size: 9px;
+  font-size: 12px;
   line-height: 1.5;
   padding: 8px;
 }
@@ -1052,7 +1055,7 @@ h1 {
   align-items: center;
   gap: 6px;
   color: #6e707a;
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .ticket-main i {
@@ -1071,7 +1074,7 @@ h1 {
   background: #1d1b23;
   color: #b5a7d8;
   padding: 4px 7px;
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .status-dot {
@@ -1111,12 +1114,12 @@ h1 {
   align-items: center;
   gap: 5px;
   color: #a0a0a8;
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .priority-mark {
   color: #81838c;
-  font-size: 12px;
+  font-size: 15px;
 }
 
 .priority-label.urgent,
@@ -1191,7 +1194,7 @@ h1 {
   gap: 10px;
   background: rgba(15, 16, 20, 0.76);
   color: #b7b2c6;
-  font-size: 11px;
+  font-size: 14px;
 }
 
 .table-footer {
@@ -1203,7 +1206,7 @@ h1 {
   border-top: 1px solid #202127;
   padding: 0 19px;
   color: #686a74;
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .pagination-controls {
@@ -1272,7 +1275,7 @@ h1 {
   gap: 15px;
   margin-top: 22px;
   color: #5e6069;
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .footer-separator {
@@ -1352,7 +1355,7 @@ h1 {
   }
   .breadcrumbs {
     gap: 5px;
-    font-size: 10px;
+    font-size: 13px;
   }
   .topbar-actions {
     gap: 8px;
@@ -1450,10 +1453,10 @@ h1 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .stat-label {
-    font-size: 9px;
+    font-size: 12px;
   }
   .page-footer {
-    font-size: 8px;
+    font-size: 11px;
   }
 }
 
