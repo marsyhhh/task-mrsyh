@@ -1,36 +1,40 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Mutiara Desk
 
-## Getting Started
+A personal Redmine task dashboard with an English interface. Redmine remains the source of truth for task data and updates.
 
-First, run the development server:
+## Run locally
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+Requires Node.js 20 or later. Copy `.env.example` to `.env.local` and add your Redmine URL and account API key:
+
+```powershell
+Copy-Item .env.example .env.local
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+```dotenv
+REDMINE_URL=https://redmine.company.example/
+REDMINE_API_KEY=your_redmine_account_api_key
+```
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Start the development server:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```powershell
+npm run dev
+```
 
-## Learn More
+Open [http://localhost:3000](http://localhost:3000). Development and production servers bind to `127.0.0.1`; this version is intended for local use only.
 
-To learn more about Next.js, take a look at the following resources:
+## Redmine integration
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+The server-side `GET /api/issues` route reads the current API user's ID and retrieves only the selected tab. **New Task** includes `New`, `In Progress`, and `Pending` issues assigned to Marsyah; Follow Up By alone does not qualify for this tab. The other tabs combine issues assigned to Marsyah with issues whose `Follow Up By` custom field (ID `11`) matches Marsyah. Results are deduplicated. **Ready to Test**, **Deploy** (`Deployed` in Redmine), **Completed** (`Closed`), and **All** use their respective status filters.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Each tab shows the total number of distinct matching issues across all pages. The count endpoint uses Redmine's `total_count` for the owner filters and subtracts issues matching both owner filters, so counting does not download every issue. Successful tab counts are cached in server memory for 60 seconds and refreshed after live issue updates or a manual refresh. The table defaults to 25 rows per page and supports 50 or 100. Status updates can be saved without a note; a non-empty note is sent to Redmine as a public note.
 
-## Deploy on Vercel
+Daily summary cards count issues created today in the `Asia/Jakarta` time zone across all statuses, but only when Marsyah is the assignee; Follow Up By-only issues are excluded. The summary is independent of the selected tab and table page.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+When at least one browser tab is connected to `/api/events`, the server polls Redmine every 60 seconds and sends detected issue changes to open tabs through Server-Sent Events. This is near-real-time after detection, not an instant Redmine event feed; changes may take up to about 60 seconds to be detected. Polling stops when no tabs are connected. Notifications are only shown while the portal is open and the browser has granted permission. The portal attempts to request permission on startup and provides a one-time button if the browser requires a user gesture. Notifications while the portal is closed are not supported.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+The Redmine API key is used only on the server. Never add a `NEXT_PUBLIC_` prefix or send the key to the browser.
+
+## Access limitations
+
+This version does not include sign-in. Keep it local; do not change the bind address, expose the port to a network, or deploy it to a company or public server without company-approved authentication and security review.
