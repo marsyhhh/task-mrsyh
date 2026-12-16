@@ -87,9 +87,7 @@ interface WeekdayTaskCount {
   count: number;
 }
 
-function isIssueSnapshotMessage(
-  value: unknown,
-): value is IssueSnapshotMessage {
+function isIssueSnapshotMessage(value: unknown): value is IssueSnapshotMessage {
   if (!isRecord(value) || typeof value.type !== "string") return false;
   if (value.type === "start") {
     return (
@@ -120,9 +118,7 @@ function isIssueSnapshotMessage(
   return value.type === "error" && typeof value.message === "string";
 }
 
-function isIssueUpdatesResponse(
-  value: unknown,
-): value is IssueUpdatesResponse {
+function isIssueUpdatesResponse(value: unknown): value is IssueUpdatesResponse {
   return (
     isRecord(value) &&
     Array.isArray(value.issues) &&
@@ -147,12 +143,13 @@ function mergeIssues(
   existingIssues: RedmineIssue[],
   incomingIssues: RedmineIssue[],
 ) {
-  const issuesById = new Map(
-    existingIssues.map((issue) => [issue.id, issue]),
-  );
+  const issuesById = new Map(existingIssues.map((issue) => [issue.id, issue]));
   for (const issue of incomingIssues) {
     const current = issuesById.get(issue.id);
-    if (!current || Date.parse(issue.updated_on) >= Date.parse(current.updated_on)) {
+    if (
+      !current ||
+      Date.parse(issue.updated_on) >= Date.parse(current.updated_on)
+    ) {
       issuesById.set(issue.id, issue);
     }
   }
@@ -437,7 +434,9 @@ function buildDailySummary(
   );
   const closedStatusIds = new Set(
     statuses
-      .filter((status) => status.name.trim().toLocaleLowerCase("en") === "closed")
+      .filter(
+        (status) => status.name.trim().toLocaleLowerCase("en") === "closed",
+      )
       .map((status) => status.id),
   );
   if (closedStatusIds.size === 0) return null;
@@ -494,9 +493,7 @@ function getAvailableWeekStarts(
     ? getWeekStartDateKey(earliestDate)
     : currentWeekStart;
   const oldestWeekStart =
-    earliestWeekStart > currentWeekStart
-      ? currentWeekStart
-      : earliestWeekStart;
+    earliestWeekStart > currentWeekStart ? currentWeekStart : earliestWeekStart;
   const weekStarts: string[] = [];
 
   for (
@@ -515,9 +512,7 @@ function buildWeeklyTaskCounts(
   weekStart: string,
 ): WeekdayTaskCount[] {
   const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
-  const dates = weekdays.map((_, index) =>
-    addDaysToDateKey(weekStart, index),
-  );
+  const dates = weekdays.map((_, index) => addDaysToDateKey(weekStart, index));
   const counts = new Map(dates.map((date) => [date, 0]));
 
   for (const issue of assignedIssues) {
@@ -787,8 +782,7 @@ export default function Home() {
                 const current = buildingIssues.get(issue.id);
                 if (
                   !current ||
-                  Date.parse(issue.updated_on) >=
-                    Date.parse(current.updated_on)
+                  Date.parse(issue.updated_on) >= Date.parse(current.updated_on)
                 ) {
                   buildingIssues.set(issue.id, issue);
                 }
@@ -1053,8 +1047,8 @@ export default function Home() {
           controller.signal.aborted
             ? `Live update check timed out after ${REQUEST_TIMEOUT_MS / 1000} seconds. Retrying automatically.`
             : caught instanceof Error
-            ? `Live update check failed: ${caught.message} Retrying automatically.`
-            : "Live update check failed. Retrying automatically.",
+              ? `Live update check failed: ${caught.message} Retrying automatically.`
+              : "Live update check failed. Retrying automatically.",
         );
       } finally {
         if (requestTimeout !== null) {
@@ -1108,10 +1102,7 @@ export default function Home() {
   const currentPage = Math.min(page, lastPage);
   const issues = useMemo(
     () =>
-      bucketIssues.slice(
-        (currentPage - 1) * pageSize,
-        currentPage * pageSize,
-      ),
+      bucketIssues.slice((currentPage - 1) * pageSize, currentPage * pageSize),
     [bucketIssues, currentPage, pageSize],
   );
   const hasMore = currentPage < lastPage;
@@ -1313,7 +1304,7 @@ export default function Home() {
     <main className="app-shell">
       <section className="main-panel" id="tickets">
         <div className="content">
-          <div className="welcome-row">
+          {/* <div className="welcome-row">
             <button
               className="button button-secondary refresh-button"
               type="button"
@@ -1325,7 +1316,7 @@ export default function Home() {
               </span>
               Refresh all tasks
             </button>
-          </div>
+          </div> */}
 
           <div className="stats-grid">
             <article className="stat-card">
@@ -1442,8 +1433,8 @@ export default function Home() {
               notificationPermissionChecked && (
                 <div className="notice info-notice">
                   Click “Enable desktop notifications” and allow notifications
-                  in your browser to receive task alerts while this dashboard
-                  is open in another tab.
+                  in your browser to receive task alerts while this dashboard is
+                  open in another tab.
                 </div>
               )}
             {notificationPermissionError && (
@@ -1577,203 +1568,204 @@ export default function Home() {
                         isCurrentlyDeployed(issue) && statusOptions
                           ? getMissingDeployedStatusNames(statusOptions)
                           : [];
-                      const selectedStatusIsAvailable =
-                        issueStatusOptions.some(
-                          (status) =>
-                            status.id ===
-                            (selectedStatusId ?? issue.status.id),
-                        );
+                      const selectedStatusIsAvailable = issueStatusOptions.some(
+                        (status) =>
+                          status.id === (selectedStatusId ?? issue.status.id),
+                      );
 
                       return (
                         <Fragment key={issue.id}>
-                        <tr>
-                          <td>
-                            <div className="ticket-cell">
+                          <tr>
+                            <td>
+                              <div className="ticket-cell">
+                                <a
+                                  className="ticket-title-link"
+                                  href={issueUrl(redmineBaseUrl, issue.id)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                >
+                                  <span className="ticket-id">#{issue.id}</span>
+                                  <span className="ticket-main">
+                                    <strong>{issue.subject}</strong>
+                                    <span>
+                                      {issue.project.name}
+                                      <i />
+                                      {issue.tracker.name}
+                                    </span>
+                                  </span>
+                                </a>
+                                <button
+                                  className={`detail-toggle ${expandedIssueId === issue.id ? "expanded" : ""}`}
+                                  type="button"
+                                  aria-label={
+                                    expandedIssueId === issue.id
+                                      ? `Close details for task ${issue.id}`
+                                      : `Open details for task ${issue.id}`
+                                  }
+                                  aria-expanded={expandedIssueId === issue.id}
+                                  onClick={() => void toggleIssueDetails(issue)}
+                                >
+                                  <Icon name="chevron" size={15} />
+                                </button>
+                              </div>
+                            </td>
+                            <td>
+                              <span
+                                className={`status-pill ${statusTone(issue.status.name)}`}
+                              >
+                                <span className="status-dot" />
+                                {issue.status.name}
+                              </span>
+                            </td>
+                            <td>
+                              <span
+                                className={`priority-label ${priorityTone(issue.priority.name)}`}
+                              >
+                                <span className="priority-mark">↑</span>
+                                {issue.priority.name}
+                              </span>
+                            </td>
+                            <td className="due-date">
+                              {issue.due_date
+                                ? formatDate(issue.due_date)
+                                : "—"}
+                            </td>
+                            <td className="updated-cell">
+                              {relativeTime(issue.updated_on)}
+                            </td>
+                            <td>
                               <a
-                                className="ticket-title-link"
+                                className="row-link"
                                 href={issueUrl(redmineBaseUrl, issue.id)}
                                 target="_blank"
                                 rel="noreferrer"
+                                aria-label={`Open task ${issue.id} in Redmine`}
                               >
-                                <span className="ticket-id">#{issue.id}</span>
-                                <span className="ticket-main">
-                                  <strong>{issue.subject}</strong>
-                                  <span>
-                                    {issue.project.name}
-                                    <i />
-                                    {issue.tracker.name}
-                                  </span>
-                                </span>
+                                <Icon name="arrow" size={16} />
                               </a>
-                              <button
-                                className={`detail-toggle ${expandedIssueId === issue.id ? "expanded" : ""}`}
-                                type="button"
-                                aria-label={
-                                  expandedIssueId === issue.id
-                                    ? `Close details for task ${issue.id}`
-                                    : `Open details for task ${issue.id}`
-                                }
-                                aria-expanded={expandedIssueId === issue.id}
-                                onClick={() => void toggleIssueDetails(issue)}
-                              >
-                                <Icon name="chevron" size={15} />
-                              </button>
-                            </div>
-                          </td>
-                          <td>
-                            <span
-                              className={`status-pill ${statusTone(issue.status.name)}`}
-                            >
-                              <span className="status-dot" />
-                              {issue.status.name}
-                            </span>
-                          </td>
-                          <td>
-                            <span
-                              className={`priority-label ${priorityTone(issue.priority.name)}`}
-                            >
-                              <span className="priority-mark">↑</span>
-                              {issue.priority.name}
-                            </span>
-                          </td>
-                          <td className="due-date">
-                            {issue.due_date ? formatDate(issue.due_date) : "—"}
-                          </td>
-                          <td className="updated-cell">
-                            {relativeTime(issue.updated_on)}
-                          </td>
-                          <td>
-                            <a
-                              className="row-link"
-                              href={issueUrl(redmineBaseUrl, issue.id)}
-                              target="_blank"
-                              rel="noreferrer"
-                              aria-label={`Open task ${issue.id} in Redmine`}
-                            >
-                              <Icon name="arrow" size={16} />
-                            </a>
-                          </td>
-                        </tr>
-                        {expandedIssueId === issue.id && (
-                          <tr className="ticket-detail-row">
-                            <td colSpan={6}>
-                              <div className="ticket-details">
-                                <section className="description-section">
-                                  <div className="detail-eyebrow">
-                                    DESCRIPTION
-                                  </div>
-                                  <div className="description-content">
-                                    {issue.description?.trim() ||
-                                      "This task has no description."}
-                                  </div>
-                                </section>
-                                <form
-                                  className="issue-editor"
-                                  onSubmit={(event) => {
-                                    event.preventDefault();
-                                    void saveIssue(issue);
-                                  }}
-                                >
-                                  <div className="editor-title">
-                                    Update task
-                                  </div>
-                                  <label className="editor-field">
-                                    <span>Status</span>
-                                    <select
-                                      value={
-                                        selectedStatusId ?? issue.status.id
-                                      }
-                                      onChange={(event) =>
-                                        setSelectedStatusId(
-                                          Number(event.target.value),
-                                        )
-                                      }
-                                      disabled={
-                                        statusOptionsLoading ||
-                                        !issueStatusOptions.length
-                                      }
-                                    >
-                                      {issueStatusOptions.map((status) => (
-                                        <option
-                                          key={status.id}
-                                          value={status.id}
-                                        >
-                                          {status.name}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  </label>
-                                  {missingDeployedStatusNames.length > 0 && (
-                                    <div
-                                      className="editor-feedback error"
-                                      role="alert"
-                                    >
-                                      Redmine is missing these expected
-                                      statuses:{" "}
-                                      {missingDeployedStatusNames.join(", ")}.
-                                    </div>
-                                  )}
-                                  <label className="editor-field">
-                                    <span>
-                                      Public note <b>Optional</b>
-                                    </span>
-                                    <textarea
-                                      value={note}
-                                      onChange={(event) =>
-                                        setNote(event.target.value)
-                                      }
-                                      placeholder="Optional public note..."
-                                      rows={4}
-                                    />
-                                  </label>
-                                  <p className="workflow-hint">
-                                    Redmine will check whether the status
-                                    transition is allowed by the task workflow.
-                                  </p>
-                                  {statusOptionsLoading && (
-                                    <div className="editor-feedback">
-                                      Loading statuses...
-                                    </div>
-                                  )}
-                                  {statusOptionsError && (
-                                    <div
-                                      className="editor-feedback error"
-                                      role="alert"
-                                    >
-                                      {statusOptionsError}
-                                    </div>
-                                  )}
-                                  {saveError && (
-                                    <div
-                                      className="editor-feedback error"
-                                      role="alert"
-                                    >
-                                      {saveError}
-                                    </div>
-                                  )}
-                                  {saveMessage && (
-                                    <div className="editor-feedback success">
-                                      {saveMessage}
-                                    </div>
-                                  )}
-                                  <button
-                                    className="button save-ticket-button"
-                                    type="submit"
-                                    disabled={
-                                      savingIssueId === issue.id ||
-                                      !issueStatusOptions.length ||
-                                      !selectedStatusIsAvailable
-                                    }
-                                  >
-                                    {savingIssueId === issue.id
-                                      ? "Saving..."
-                                      : "Save to Redmine"}
-                                  </button>
-                                </form>
-                              </div>
                             </td>
                           </tr>
-                        )}
+                          {expandedIssueId === issue.id && (
+                            <tr className="ticket-detail-row">
+                              <td colSpan={6}>
+                                <div className="ticket-details">
+                                  <section className="description-section">
+                                    <div className="detail-eyebrow">
+                                      DESCRIPTION
+                                    </div>
+                                    <div className="description-content">
+                                      {issue.description?.trim() ||
+                                        "This task has no description."}
+                                    </div>
+                                  </section>
+                                  <form
+                                    className="issue-editor"
+                                    onSubmit={(event) => {
+                                      event.preventDefault();
+                                      void saveIssue(issue);
+                                    }}
+                                  >
+                                    <div className="editor-title">
+                                      Update task
+                                    </div>
+                                    <label className="editor-field">
+                                      <span>Status</span>
+                                      <select
+                                        value={
+                                          selectedStatusId ?? issue.status.id
+                                        }
+                                        onChange={(event) =>
+                                          setSelectedStatusId(
+                                            Number(event.target.value),
+                                          )
+                                        }
+                                        disabled={
+                                          statusOptionsLoading ||
+                                          !issueStatusOptions.length
+                                        }
+                                      >
+                                        {issueStatusOptions.map((status) => (
+                                          <option
+                                            key={status.id}
+                                            value={status.id}
+                                          >
+                                            {status.name}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </label>
+                                    {missingDeployedStatusNames.length > 0 && (
+                                      <div
+                                        className="editor-feedback error"
+                                        role="alert"
+                                      >
+                                        Redmine is missing these expected
+                                        statuses:{" "}
+                                        {missingDeployedStatusNames.join(", ")}.
+                                      </div>
+                                    )}
+                                    <label className="editor-field">
+                                      <span>
+                                        Public note <b>Optional</b>
+                                      </span>
+                                      <textarea
+                                        value={note}
+                                        onChange={(event) =>
+                                          setNote(event.target.value)
+                                        }
+                                        placeholder="Optional public note..."
+                                        rows={4}
+                                      />
+                                    </label>
+                                    <p className="workflow-hint">
+                                      Redmine will check whether the status
+                                      transition is allowed by the task
+                                      workflow.
+                                    </p>
+                                    {statusOptionsLoading && (
+                                      <div className="editor-feedback">
+                                        Loading statuses...
+                                      </div>
+                                    )}
+                                    {statusOptionsError && (
+                                      <div
+                                        className="editor-feedback error"
+                                        role="alert"
+                                      >
+                                        {statusOptionsError}
+                                      </div>
+                                    )}
+                                    {saveError && (
+                                      <div
+                                        className="editor-feedback error"
+                                        role="alert"
+                                      >
+                                        {saveError}
+                                      </div>
+                                    )}
+                                    {saveMessage && (
+                                      <div className="editor-feedback success">
+                                        {saveMessage}
+                                      </div>
+                                    )}
+                                    <button
+                                      className="button save-ticket-button"
+                                      type="submit"
+                                      disabled={
+                                        savingIssueId === issue.id ||
+                                        !issueStatusOptions.length ||
+                                        !selectedStatusIsAvailable
+                                      }
+                                    >
+                                      {savingIssueId === issue.id
+                                        ? "Saving..."
+                                        : "Save to Redmine"}
+                                    </button>
+                                  </form>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
                         </Fragment>
                       );
                     })
@@ -1960,7 +1952,10 @@ export default function Home() {
                 </svg>
                 <figcaption className="weekly-chart-caption">
                   {formatWeekRange(selectedChartWeek)} ·{" "}
-                  {weeklyTaskCounts.reduce((total, item) => total + item.count, 0)}{" "}
+                  {weeklyTaskCounts.reduce(
+                    (total, item) => total + item.count,
+                    0,
+                  )}{" "}
                   tasks created
                 </figcaption>
               </figure>
