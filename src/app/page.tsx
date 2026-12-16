@@ -66,6 +66,13 @@ type IssueSnapshotMessage =
   | { type: "complete"; issueCount: number }
   | { type: "error"; message: string };
 
+interface IssueUpdatesResponse {
+  issues: RedmineIssue[];
+  cursor: string;
+  checkedAt: string;
+  redmineBaseUrl: string;
+}
+
 interface DailySummary {
   date: string;
   tasksCreatedToday: number;
@@ -111,6 +118,21 @@ function isIssueSnapshotMessage(
     );
   }
   return value.type === "error" && typeof value.message === "string";
+}
+
+function isIssueUpdatesResponse(
+  value: unknown,
+): value is IssueUpdatesResponse {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.issues) &&
+    value.issues.every(isRedmineIssue) &&
+    typeof value.cursor === "string" &&
+    Number.isFinite(Date.parse(value.cursor)) &&
+    typeof value.checkedAt === "string" &&
+    Number.isFinite(Date.parse(value.checkedAt)) &&
+    typeof value.redmineBaseUrl === "string"
+  );
 }
 
 function sortIssues(issues: RedmineIssue[]) {
@@ -314,6 +336,55 @@ function issueMatchesBucket(
   }
   if (bucket === "completed") return issueStatusIsClosed(issue, statuses);
   return issueIsOwnedByTarget(issue);
+}
+
+function getEnteredNotificationBucket(
+  issue: RedmineIssue,
+  previousIssue: RedmineIssue | undefined,
+): "new-task" | "ready-to-test" | "deploy" | null {
+  const previous = previousIssue
+    ? normalizedStatusName(previousIssue.status.name)
+    : "";
+  const current = normalizedStatusName(issue.status.name);
+
+  if (
+    issueMatchesBucket(issue, "new-task", []) &&
+    (!previousIssue || !issueMatchesBucket(previousIssue, "new-task", []))
+  ) {
+    return "new-task";
+  }
+  if (
+    current === "ready to test" &&
+    (!previousIssue || previous !== "ready to test")
+  ) {
+    return "ready-to-test";
+  }
+  const wasDeploy = ["deploy", "deployed"].includes(previous);
+  const isDeploy = ["deploy", "deployed"].includes(current);
+  if (isDeploy && (!previousIssue || !wasDeploy)) return "deploy";
+  return null;
+}
+
+function showTaskNotification(
+  category: "new-task" | "ready-to-test" | "deploy",
+  issue: RedmineIssue,
+  baseUrl: string,
+) {
+  const title =
+    category === "new-task"
+      ? `New task #${issue.id}`
+      : category === "ready-to-test"
+        ? `Ready to test #${issue.id}`
+        : `Deploy task #${issue.id}`;
+  const notification = new Notification(title, {
+    body: `${issue.subject} · ${issue.status.name}`,
+    tag: `redmine-${category}-${issue.id}`,
+  });
+  notification.onclick = () => {
+    window.focus();
+    window.open(issueUrl(baseUrl, issue.id), "_blank", "noopener");
+    notification.close();
+  };
 }
 
 function dateInTimeZone(value: string, timeZone: string) {
@@ -596,6 +667,7 @@ export default function Home() {
     "connecting" | "connected" | "reconnecting"
   >("connecting");
   const [lastUpdated, setLastUpdated] = useState("");
+  const [lastSuccessfulCheck, setLastSuccessfulCheck] = useState("");
   const [expandedIssueId, setExpandedIssueId] = useState<number | null>(null);
   const [statusOptions, setStatusOptions] = useState<
     RedmineIssueStatus[] | null
@@ -609,6 +681,8 @@ export default function Home() {
   const [saveMessage, setSaveMessage] = useState("");
   const snapshotRequest = useRef<TrackedSnapshotRequest | null>(null);
   const snapshotBuilding = useRef<Map<number, RedmineIssue> | null>(null);
+  const livePollController = useRef<AbortController | null>(null);
+  const liveCursor = useRef<string | null>(null);
   const statusRequest = useRef<Promise<RedmineIssueStatus[]> | null>(null);
   const permissionRequestStarted = useRef(false);
   const allIssuesRef = useRef(allIssues);
@@ -782,6 +856,9 @@ export default function Home() {
           setSummaryError(
             summary ? "" : "Redmine did not return a Closed issue status.",
           );
+          if (!liveCursor.current) {
+            liveCursor.current = new Date().toISOString();
+          }
           setSnapshotComplete(true);
           snapshotCompleteRef.current = true;
           setLastUpdated(new Date().toISOString());
@@ -865,97 +942,129 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    const eventSource = new EventSource("/api/events");
-    eventSource.onopen = () => {
-      setLiveConnection("connected");
-      setLiveError("");
-    };
-    eventSource.onerror = () => setLiveConnection("reconnecting");
-    eventSource.addEventListener("issues", (event) => {
-      let payload: unknown;
+    if (!snapshotComplete) return;
+
+    let active = true;
+    let inFlight = false;
+    const pollForIssueChanges = async () => {
+      if (!active || inFlight) return;
+      inFlight = true;
+      const controller = new AbortController();
+      livePollController.current = controller;
+
       try {
-        payload = JSON.parse((event as MessageEvent<string>).data);
-      } catch {
-        setLiveError("The live update service returned invalid data.");
-        return;
-      }
-
-      if (
-        !isRecord(payload) ||
-        typeof payload.redmineBaseUrl !== "string" ||
-        !Array.isArray(payload.issues) ||
-        !payload.issues.every(isRedmineIssue)
-      ) {
-        setLiveError("The live update service returned invalid data.");
-        return;
-      }
-
-      const changedIssues = payload.issues;
-      const eventRedmineBaseUrl = payload.redmineBaseUrl;
-      setLiveConnection("connected");
-      setLiveError("");
-      setRedmineBaseUrl(eventRedmineBaseUrl);
-      setLastUpdated(new Date().toISOString());
-      const nextIssues = mergeIssues(allIssuesRef.current, changedIssues);
-      allIssuesRef.current = nextIssues;
-      if (snapshotBuilding.current) {
-        const buildingIssues = Array.from(snapshotBuilding.current.values());
-        const mergedBuilding = mergeIssues(buildingIssues, changedIssues);
-        snapshotBuilding.current.clear();
-        for (const issue of mergedBuilding) {
-          snapshotBuilding.current.set(issue.id, issue);
-        }
-      }
-      setAllIssues(nextIssues);
-      if (snapshotCompleteRef.current) {
-        setIssueCounts(
-          getIssueBucketCounts(nextIssues, statusOptionsRef.current ?? []),
+        const since = liveCursor.current ?? new Date().toISOString();
+        const response = await fetch(
+          `/api/issues/updates?since=${encodeURIComponent(since)}`,
+          { cache: "no-store", signal: controller.signal },
         );
-        const summary = buildDailySummary(
-          nextIssues,
-          statusOptionsRef.current ?? [],
-        );
-        setDailySummary(summary);
-        setSummaryError(
-          summary ? "" : "Redmine did not return a Closed issue status.",
-        );
-      }
-
-      if (notificationPermissionRef.current === "granted") {
-        for (const issue of changedIssues) {
-          const notification = new Notification(`Task updated #${issue.id}`, {
-            body: `${issue.subject} · ${issue.status.name}`,
-            tag: `redmine-issue-${issue.id}`,
-          });
-          notification.onclick = () => {
-            window.focus();
-            window.open(
-              issueUrl(eventRedmineBaseUrl, issue.id),
-              "_blank",
-              "noopener",
+        const responseText = await response.text();
+        let payload: unknown;
+        try {
+          payload = JSON.parse(responseText);
+        } catch {
+          if (!response.ok) {
+            throw new Error(
+              `The live-update request failed with HTTP ${response.status}.`,
             );
-            notification.close();
-          };
+          }
+          throw new Error("Redmine returned invalid live-update data.");
         }
-      }
-    });
-    eventSource.addEventListener("issue-error", (event) => {
-      try {
-        const payload: unknown = JSON.parse(
-          (event as MessageEvent<string>).data,
-        );
-        setLiveError(
-          isRecord(payload) && typeof payload.message === "string"
-            ? payload.message
-            : "Redmine live updates are temporarily unavailable.",
-        );
-      } catch {
-        setLiveError("Redmine live updates are temporarily unavailable.");
-      }
-    });
 
-    return () => eventSource.close();
-  }, []);
+        if (!response.ok) {
+          const message =
+            isRecord(payload) && typeof payload.error === "string"
+              ? payload.error
+              : `The live-update request failed with HTTP ${response.status}.`;
+          throw new Error(message);
+        }
+        if (!isIssueUpdatesResponse(payload)) {
+          throw new Error("Redmine returned invalid live-update data.");
+        }
+        if (!active) return;
+
+        const knownIssues = new Map(
+          allIssuesRef.current.map((issue) => [issue.id, issue]),
+        );
+        const enteredCategories = payload.issues.flatMap((issue) => {
+          const category = getEnteredNotificationBucket(
+            issue,
+            knownIssues.get(issue.id),
+          );
+          return category ? [{ issue, category }] : [];
+        });
+        const hasNewTaskData = payload.issues.some((issue) => {
+          const previousIssue = knownIssues.get(issue.id);
+          return (
+            !previousIssue || previousIssue.updated_on !== issue.updated_on
+          );
+        });
+        const nextIssues = mergeIssues(allIssuesRef.current, payload.issues);
+        liveCursor.current = payload.cursor;
+        allIssuesRef.current = nextIssues;
+        setAllIssues(nextIssues);
+        setRedmineBaseUrl(payload.redmineBaseUrl);
+        setLiveConnection("connected");
+        setLiveError("");
+        setLastSuccessfulCheck(payload.checkedAt);
+
+        if (hasNewTaskData || enteredCategories.length > 0) {
+          setLastUpdated(payload.checkedAt);
+        }
+        if (snapshotCompleteRef.current) {
+          const statuses = statusOptionsRef.current ?? [];
+          setIssueCounts(getIssueBucketCounts(nextIssues, statuses));
+          const summary = buildDailySummary(nextIssues, statuses);
+          setDailySummary(summary);
+          setSummaryError(
+            summary ? "" : "Redmine did not return a Closed issue status.",
+          );
+        }
+
+        if (
+          notificationPermissionRef.current === "granted" &&
+          "Notification" in window
+        ) {
+          for (const { issue, category } of enteredCategories) {
+            showTaskNotification(category, issue, payload.redmineBaseUrl);
+          }
+        }
+      } catch (caught) {
+        if (!active || controller.signal.aborted) return;
+        setLiveConnection("reconnecting");
+        setLiveError(
+          caught instanceof Error
+            ? `Live update check failed: ${caught.message} Retrying automatically.`
+            : "Live update check failed. Retrying automatically.",
+        );
+      } finally {
+        if (livePollController.current === controller) {
+          livePollController.current = null;
+        }
+        inFlight = false;
+      }
+    };
+
+    const pollTimer = window.setInterval(
+      () => void pollForIssueChanges(),
+      60_000,
+    );
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void pollForIssueChanges();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    void pollForIssueChanges();
+
+    return () => {
+      active = false;
+      window.clearInterval(pollTimer);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      livePollController.current?.abort();
+      livePollController.current = null;
+    };
+  }, [snapshotComplete]);
 
   const bucketIssues = useMemo(
     () =>
@@ -1299,9 +1408,9 @@ export default function Home() {
             )}
             {notificationPermission === "granted" && (
               <div className="notice info-notice">
-                Desktop notifications are enabled while the portal is open.
-                Redmine is checked every 60 seconds; updates are delivered to
-                this tab as soon as they are detected.
+                Notifications are enabled for new tasks, Ready to test, and
+                Deploy status changes. Keep this dashboard open; background
+                browser tabs may check less frequently.
               </div>
             )}
             {error && (
@@ -1361,7 +1470,8 @@ export default function Home() {
                   className={`live-dot ${
                     loading || refreshing
                       ? "loading"
-                      : error && !redmineBaseUrl
+                      : (error && !redmineBaseUrl) ||
+                          liveConnection === "reconnecting"
                         ? "error"
                         : ""
                   }`}
@@ -1371,12 +1481,12 @@ export default function Home() {
                   : refreshing
                     ? "Refreshing all task data..."
                     : liveConnection === "connected"
-                      ? `Live updates · Redmine checked every 60 sec${lastUpdated ? ` · Updated ${relativeTime(lastUpdated)}` : ""}`
+                      ? `Live updates · Checked ${lastSuccessfulCheck ? relativeTime(lastSuccessfulCheck) : "just now"}${lastUpdated ? ` · Task updated ${relativeTime(lastUpdated)}` : ""}`
                       : liveConnection === "reconnecting"
-                        ? "Reconnecting live updates..."
+                        ? `Retrying live updates${lastSuccessfulCheck ? ` · Last successful check ${relativeTime(lastSuccessfulCheck)}` : ""}`
                         : error
                           ? "Not connected"
-                          : "Connecting"}
+                          : "Waiting for live updates"}
               </div>
             </div>
 
