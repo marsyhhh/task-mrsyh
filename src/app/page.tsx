@@ -661,8 +661,10 @@ export default function Home() {
   const [notificationPermission, setNotificationPermission] = useState<
     NotificationPermission | "unsupported"
   >("default");
-  const [permissionPromptAttempted, setPermissionPromptAttempted] =
+  const [notificationPermissionChecked, setNotificationPermissionChecked] =
     useState(false);
+  const [notificationPermissionError, setNotificationPermissionError] =
+    useState("");
   const [liveConnection, setLiveConnection] = useState<
     "connecting" | "connected" | "reconnecting"
   >("connecting");
@@ -684,7 +686,6 @@ export default function Home() {
   const livePollController = useRef<AbortController | null>(null);
   const liveCursor = useRef<string | null>(null);
   const statusRequest = useRef<Promise<RedmineIssueStatus[]> | null>(null);
-  const permissionRequestStarted = useRef(false);
   const allIssuesRef = useRef(allIssues);
   const snapshotCompleteRef = useRef(snapshotComplete);
   const statusOptionsRef = useRef(statusOptions);
@@ -698,32 +699,16 @@ export default function Home() {
   }, [allIssues, notificationPermission, snapshotComplete, statusOptions]);
 
   useEffect(() => {
-    let cancelled = false;
     const timer = window.setTimeout(() => {
       if (!("Notification" in window)) {
         setNotificationPermission("unsupported");
-        return;
+      } else {
+        setNotificationPermission(Notification.permission);
       }
-
-      const currentPermission = Notification.permission;
-      setNotificationPermission(currentPermission);
-      if (currentPermission !== "default" || permissionRequestStarted.current) {
-        return;
-      }
-
-      permissionRequestStarted.current = true;
-      setPermissionPromptAttempted(true);
-      void Notification.requestPermission()
-        .then((permission) => {
-          if (!cancelled) setNotificationPermission(permission);
-        })
-        .catch(() => {
-          if (!cancelled) setNotificationPermission("default");
-        });
+      setNotificationPermissionChecked(true);
     }, 0);
 
     return () => {
-      cancelled = true;
       window.clearTimeout(timer);
     };
   }, []);
@@ -944,13 +929,33 @@ export default function Home() {
   useEffect(() => {
     if (!snapshotComplete) return;
 
+    const POLL_INTERVAL_MS = 60_000;
+    const RETRY_INTERVAL_MS = 15_000;
+    const REQUEST_TIMEOUT_MS = 45_000;
     let active = true;
     let inFlight = false;
+    let pollTimer: number | null = null;
+    let requestTimeout: number | null = null;
+
+    const schedulePoll = (delay: number) => {
+      if (!active) return;
+      if (pollTimer !== null) window.clearTimeout(pollTimer);
+      pollTimer = window.setTimeout(() => {
+        pollTimer = null;
+        void pollForIssueChanges();
+      }, delay);
+    };
+
     const pollForIssueChanges = async () => {
       if (!active || inFlight) return;
       inFlight = true;
       const controller = new AbortController();
       livePollController.current = controller;
+      let failed = false;
+      requestTimeout = window.setTimeout(
+        () => controller.abort(),
+        REQUEST_TIMEOUT_MS,
+      );
 
       try {
         const since = liveCursor.current ?? new Date().toISOString();
@@ -1023,34 +1028,57 @@ export default function Home() {
 
         if (
           notificationPermissionRef.current === "granted" &&
-          "Notification" in window
+          "Notification" in window &&
+          Notification.permission === "granted"
         ) {
           for (const { issue, category } of enteredCategories) {
-            showTaskNotification(category, issue, payload.redmineBaseUrl);
+            try {
+              showTaskNotification(category, issue, payload.redmineBaseUrl);
+            } catch {
+              const permission = Notification.permission;
+              setNotificationPermission(permission);
+              notificationPermissionRef.current = permission;
+              setNotificationPermissionError(
+                "The browser could not display a desktop notification. Check browser and operating-system notification settings.",
+              );
+              break;
+            }
           }
         }
       } catch (caught) {
-        if (!active || controller.signal.aborted) return;
+        if (!active) return;
+        failed = true;
         setLiveConnection("reconnecting");
         setLiveError(
-          caught instanceof Error
+          controller.signal.aborted
+            ? `Live update check timed out after ${REQUEST_TIMEOUT_MS / 1000} seconds. Retrying automatically.`
+            : caught instanceof Error
             ? `Live update check failed: ${caught.message} Retrying automatically.`
             : "Live update check failed. Retrying automatically.",
         );
       } finally {
+        if (requestTimeout !== null) {
+          window.clearTimeout(requestTimeout);
+          requestTimeout = null;
+        }
         if (livePollController.current === controller) {
           livePollController.current = null;
         }
         inFlight = false;
+        schedulePoll(failed ? RETRY_INTERVAL_MS : POLL_INTERVAL_MS);
       }
     };
-
-    const pollTimer = window.setInterval(
-      () => void pollForIssueChanges(),
-      60_000,
-    );
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
+        if ("Notification" in window) {
+          const permission = Notification.permission;
+          setNotificationPermission(permission);
+          notificationPermissionRef.current = permission;
+        }
+        if (pollTimer !== null) {
+          window.clearTimeout(pollTimer);
+          pollTimer = null;
+        }
         void pollForIssueChanges();
       }
     };
@@ -1059,7 +1087,8 @@ export default function Home() {
 
     return () => {
       active = false;
-      window.clearInterval(pollTimer);
+      if (pollTimer !== null) window.clearTimeout(pollTimer);
+      if (requestTimeout !== null) window.clearTimeout(requestTimeout);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       livePollController.current?.abort();
       livePollController.current = null;
@@ -1264,15 +1293,18 @@ export default function Home() {
   async function requestNotificationPermission() {
     if (!("Notification" in window)) {
       setNotificationPermission("unsupported");
+      notificationPermissionRef.current = "unsupported";
       return;
     }
 
     try {
       const permission = await Notification.requestPermission();
       setNotificationPermission(permission);
+      notificationPermissionRef.current = permission;
+      setNotificationPermissionError("");
     } catch {
-      setLiveError(
-        "The browser blocked the notification permission prompt. Allow notifications in site settings.",
+      setNotificationPermissionError(
+        "The browser could not request notification permission. Check this site's browser settings.",
       );
     }
   }
@@ -1365,8 +1397,8 @@ export default function Home() {
                 </div>
                 <p>Tasks assigned to you or listing you as Follow Up By.</p>
               </div>
-              {notificationPermission === "default" &&
-                permissionPromptAttempted && (
+              {notificationPermissionChecked &&
+                notificationPermission === "default" && (
                   <button
                     className="button notification-cta"
                     type="button"
@@ -1404,6 +1436,19 @@ export default function Home() {
             {notificationPermission === "unsupported" && (
               <div className="notice warning-notice">
                 This browser does not support desktop notifications.
+              </div>
+            )}
+            {notificationPermission === "default" &&
+              notificationPermissionChecked && (
+                <div className="notice info-notice">
+                  Click “Enable desktop notifications” and allow notifications
+                  in your browser to receive task alerts while this dashboard
+                  is open in another tab.
+                </div>
+              )}
+            {notificationPermissionError && (
+              <div className="notice warning-notice" role="alert">
+                {notificationPermissionError}
               </div>
             )}
             {notificationPermission === "granted" && (
