@@ -99,10 +99,39 @@ export async function requestRedmine(
   }
 }
 
-export async function redmineHttpError(response: Response) {
+export async function redmineHttpError(
+  response: Response,
+  sensitiveValue?: string,
+) {
   if (response.status === 422) {
+    let validationErrors: string[] = [];
+    try {
+      const payload: unknown = await response.clone().json();
+      if (isRecord(payload) && Array.isArray(payload.errors)) {
+        validationErrors = payload.errors
+          .filter((error): error is string => typeof error === "string")
+          .map((error) => {
+            const normalizedError = error.replace(
+              /[\u0000-\u001f\u007f]+/g,
+              " ",
+            );
+            const redactedError = sensitiveValue
+              ? normalizedError.split(sensitiveValue).join("[redacted]")
+              : normalizedError;
+            return redactedError.trim().slice(0, 240);
+          })
+          .filter(Boolean)
+          .slice(0, 3);
+      }
+    } catch {
+      validationErrors = [];
+    }
+
+    const message = validationErrors.length
+      ? `Redmine rejected the request: ${validationErrors.join("; ")}`
+      : "Redmine rejected the request with HTTP 422. Check the filter values or task workflow.";
     return errorResponse(
-      "Redmine rejected the update. Check the task workflow and your permissions.",
+      message,
       422,
     );
   }
@@ -132,7 +161,7 @@ export async function fetchRedmineJson(
   const result = await requestRedmine(endpoint, apiKey, {}, undefined, signal);
   if ("error" in result) return result;
   if (!result.value.ok) {
-    return { error: await redmineHttpError(result.value) };
+    return { error: await redmineHttpError(result.value, apiKey) };
   }
 
   try {

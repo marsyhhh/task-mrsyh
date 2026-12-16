@@ -91,7 +91,9 @@ export async function PATCH(
     request.signal,
   );
   if ("error" in result) return result.error;
-  if (!result.value.ok) return redmineHttpError(result.value);
+  if (!result.value.ok) {
+    return redmineHttpError(result.value, redmineContext.apiKey);
+  }
 
   return NextResponse.json(
     { updated: true },

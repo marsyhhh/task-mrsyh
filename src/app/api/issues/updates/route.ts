@@ -8,6 +8,10 @@ import {
 
 const CURSOR_OVERLAP_MS = 1_000;
 
+function formatRedmineTimestamp(timestamp: number) {
+  return new Date(timestamp).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
 export async function GET(request: Request) {
   const searchParams = new URL(request.url).searchParams;
   const sinceParam = searchParams.get("since");
@@ -24,12 +28,13 @@ export async function GET(request: Request) {
   }
 
   const requestStartedAt = Date.now();
-  const cursor = new Date(
-    Math.max(
-      0,
-      Math.min(sinceTime, requestStartedAt) - CURSOR_OVERLAP_MS,
-    ),
-  ).toISOString();
+  const cursorTime = Math.max(
+    0,
+    Math.min(sinceTime, requestStartedAt) - CURSOR_OVERLAP_MS,
+  );
+  const cursor = formatRedmineTimestamp(
+    Math.floor(cursorTime / 1_000) * 1_000,
+  );
   const contextResult = await getRedmineContext(request.signal);
   if ("error" in contextResult) return contextResult.error;
 
