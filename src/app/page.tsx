@@ -797,7 +797,7 @@ export default function Home() {
   const [saveError, setSaveError] = useState("");
   const [saveMessage, setSaveMessage] = useState("");
   const taskDialogRef = useRef<HTMLDialogElement | null>(null);
-  const detailTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const detailTriggerRef = useRef<HTMLElement | null>(null);
   const snapshotRequest = useRef<TrackedSnapshotRequest | null>(null);
   const snapshotBuilding = useRef<Map<number, RedmineIssue> | null>(null);
   const livePollController = useRef<AbortController | null>(null);
@@ -1511,7 +1511,7 @@ export default function Home() {
 
   async function toggleIssueDetails(
     issue: RedmineIssue,
-    trigger: HTMLButtonElement,
+    trigger: HTMLElement,
   ) {
     if (expandedIssueId === issue.id) {
       closeIssueDetails();
@@ -2031,11 +2031,18 @@ export default function Home() {
                           <tr key={issue.id}>
                             <td>
                               <div className="ticket-cell">
-                                <a
+                                <button
                                   className="ticket-title-link"
-                                  href={issueUrl(redmineBaseUrl, issue.id)}
-                                  target="_blank"
-                                  rel="noreferrer"
+                                  type="button"
+                                  aria-label={`Open details for task ${issue.id}: ${issue.subject}`}
+                                  aria-haspopup="dialog"
+                                  aria-expanded={expandedIssueId === issue.id}
+                                  onClick={(event) =>
+                                    void toggleIssueDetails(
+                                      issue,
+                                      event.currentTarget,
+                                    )
+                                  }
                                 >
                                   <span className="ticket-id">#{issue.id}</span>
                                   <span className="ticket-main">
@@ -2046,30 +2053,6 @@ export default function Home() {
                                       {issue.tracker.name}
                                     </span>
                                   </span>
-                                </a>
-                                <button
-                                  className={`detail-toggle ${expandedIssueId === issue.id ? "expanded" : ""}`}
-                                  type="button"
-                                  aria-label={
-                                    expandedIssueId === issue.id
-                                      ? `Close details for task ${issue.id}`
-                                      : `Open details for task ${issue.id}`
-                                  }
-                                  aria-expanded={expandedIssueId === issue.id}
-                                  aria-haspopup="dialog"
-                                  onClick={(event) =>
-                                    void toggleIssueDetails(
-                                      issue,
-                                      event.currentTarget,
-                                    )
-                                  }
-                                >
-                                  <span>
-                                    {expandedIssueId === issue.id
-                                      ? "Close"
-                                      : "Details"}
-                                  </span>
-                                  <Icon name="chevron" size={15} />
                                 </button>
                               </div>
                             </td>
