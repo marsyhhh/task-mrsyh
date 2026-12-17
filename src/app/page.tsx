@@ -9,10 +9,13 @@ import {
   type ReactNode,
 } from "react";
 import {
+  ESTIMATED_COMPLETION_OPTIONS,
+  isValidEstimatedCompletionTime,
   isRecord,
   isRedmineIssue,
   isRedmineIssueStatusesResponse,
   isRedmineStatusClosed,
+  isValidSupportPoints,
   issueUrl,
   type RedmineIssueBucket,
   type RedmineIssue,
@@ -32,12 +35,6 @@ const DEPLOYED_ALLOWED_STATUS_NAMES = [
 const SUPPORT_POINTS_FIELD_NAME = "Poin Support";
 const ESTIMATED_COMPLETION_FIELD_NAME = "Estimasi Waktu Pengerjaan:";
 const ESTIMATED_COMPLETION_LABEL = "Estimated Completion Time";
-const ESTIMATED_COMPLETION_OPTIONS = [
-  "15 Menit",
-  "30 Menit",
-  "45 Menit",
-  "1 Jam",
-] as const;
 
 type TaskSortColumn =
   | "status"
@@ -1566,8 +1563,7 @@ export default function Home() {
     }
     if (
       supportPointsChanged &&
-      supportPoints !== "" &&
-      !/^\d+(?:\.\d+)?$/.test(supportPoints)
+      !isValidSupportPoints(supportPoints)
     ) {
       setSaveError(
         "Poin Support must be a non-negative number using a dot for decimals.",
@@ -1585,10 +1581,7 @@ export default function Home() {
     }
     if (
       estimatedCompletionTimeChanged &&
-      estimatedCompletionTime !== "" &&
-      !ESTIMATED_COMPLETION_OPTIONS.some(
-        (option) => option === estimatedCompletionTime,
-      )
+      !isValidEstimatedCompletionTime(estimatedCompletionTime)
     ) {
       setSaveError("Choose a valid estimated completion time.");
       return;

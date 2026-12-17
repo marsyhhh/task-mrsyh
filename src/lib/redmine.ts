@@ -9,6 +9,27 @@ export interface RedmineCustomField {
   value: unknown;
 }
 
+export const ESTIMATED_COMPLETION_OPTIONS = [
+  "15 Menit",
+  "30 Menit",
+  "45 Menit",
+  "1 Jam",
+] as const;
+
+export function isValidEstimatedCompletionTime(value: string) {
+  return (
+    value === "" ||
+    ESTIMATED_COMPLETION_OPTIONS.some((option) => option === value)
+  );
+}
+
+export function isValidSupportPoints(value: string) {
+  return (
+    value === "" ||
+    (/^\d+(?:\.\d+)?$/.test(value) && Number.isFinite(Number(value)))
+  );
+}
+
 export interface RedmineIssueStatus {
   id: number;
   name: string;

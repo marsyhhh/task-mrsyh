@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { isRecord } from "@/lib/redmine";
+import {
+  isRecord,
+  isValidEstimatedCompletionTime,
+  isValidSupportPoints,
+} from "@/lib/redmine";
 import {
   fetchRedmineIssue,
   getRedmineContext,
@@ -12,12 +16,6 @@ import {
 
 const SUPPORT_POINTS_FIELD_NAME = "Poin Support";
 const ESTIMATED_COMPLETION_FIELD_NAME = "Estimasi Waktu Pengerjaan:";
-const ESTIMATED_COMPLETION_OPTIONS = [
-  "15 menit",
-  "30 menit",
-  "45 menit",
-  "1 jam",
-];
 
 function normalizeCustomFieldName(name: string) {
   return name
@@ -126,9 +124,7 @@ export async function PATCH(
 
   if (
     typeof payload.supportPoints === "string" &&
-    payload.supportPoints !== "" &&
-    (!/^\d+(?:\.\d+)?$/.test(payload.supportPoints) ||
-      !Number.isFinite(Number(payload.supportPoints)))
+    !isValidSupportPoints(payload.supportPoints)
   ) {
     return NextResponse.json(
       { error: "Poin Support must be a non-negative number using a dot for decimals." },
@@ -137,8 +133,7 @@ export async function PATCH(
   }
   if (
     typeof payload.estimatedCompletionTime === "string" &&
-    payload.estimatedCompletionTime !== "" &&
-    !ESTIMATED_COMPLETION_OPTIONS.includes(payload.estimatedCompletionTime)
+    !isValidEstimatedCompletionTime(payload.estimatedCompletionTime)
   ) {
     return NextResponse.json(
       { error: "Choose a valid estimated completion time." },
