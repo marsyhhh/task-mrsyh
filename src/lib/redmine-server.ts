@@ -9,6 +9,7 @@ import {
   type RedmineIssue,
   type RedmineIssueBucket,
   type RedmineIssueStatus,
+  type RedmineNamedEntity,
 } from "@/lib/redmine";
 
 export const REDMINE_TARGET_USER_NAME = "Marsyah Fajar Muharam";
@@ -24,6 +25,7 @@ export interface RedmineContext {
   baseUrl: URL;
   apiKey: string;
   currentUserId: number;
+  currentUserGroups: RedmineNamedEntity[];
 }
 
 export interface RedmineIssueListPage {
@@ -51,6 +53,20 @@ function errorResponse(message: string, status: number) {
     { error: message },
     { status, headers: { "Cache-Control": "no-store, max-age=0" } },
   );
+}
+
+function isRedmineNamedEntity(value: unknown): value is RedmineNamedEntity {
+  return (
+    isRecord(value) &&
+    typeof value.id === "number" &&
+    typeof value.name === "string"
+  );
+}
+
+function isRedmineNamedEntityList(
+  value: unknown,
+): value is RedmineNamedEntity[] {
+  return Array.isArray(value) && value.every(isRedmineNamedEntity);
 }
 
 export function normalizeRedmineName(value: string) {
@@ -219,8 +235,10 @@ export async function getRedmineContext(
     return { value: cachedContext.context };
   }
 
+  const currentUserEndpoint = redmineEndpoint(baseUrl, "users/current.json");
+  currentUserEndpoint.searchParams.set("include", "groups");
   const userResult = await fetchRedmineJson(
-    redmineEndpoint(baseUrl, "users/current.json"),
+    currentUserEndpoint,
     apiKey,
     signal,
   );
@@ -242,6 +260,19 @@ export async function getRedmineContext(
     };
   }
 
+  let currentUserGroups: RedmineNamedEntity[] = [];
+  if (payload.user.groups !== undefined) {
+    if (!isRedmineNamedEntityList(payload.user.groups)) {
+      return {
+        error: errorResponse(
+          "Redmine returned invalid API user groups.",
+          502,
+        ),
+      };
+    }
+    currentUserGroups = payload.user.groups;
+  }
+
   const userName = `${payload.user.firstname} ${payload.user.lastname}`;
   if (normalizeRedmineName(userName) !== normalizeRedmineName(REDMINE_TARGET_USER_NAME)) {
     return {
@@ -256,6 +287,7 @@ export async function getRedmineContext(
     baseUrl,
     apiKey,
     currentUserId: payload.user.id,
+    currentUserGroups,
   };
   cachedContext = {
     context,
@@ -507,9 +539,17 @@ export async function fetchRedmineIssue(
   context: RedmineContext,
   issueId: number,
   signal?: AbortSignal,
+  include: readonly string[] = [],
 ): Promise<Result<RedmineIssue>> {
+  const endpoint = redmineEndpoint(
+    context.baseUrl,
+    `issues/${issueId}.json`,
+  );
+  if (include.length > 0) {
+    endpoint.searchParams.set("include", include.join(","));
+  }
   const result = await fetchRedmineJson(
-    redmineEndpoint(context.baseUrl, `issues/${issueId}.json`),
+    endpoint,
     context.apiKey,
     signal,
   );
@@ -525,6 +565,50 @@ export async function fetchRedmineIssue(
   }
 
   return { value: result.value.issue };
+}
+
+export async function fetchRedmineUserName(
+  context: RedmineContext,
+  userId: number,
+  signal?: AbortSignal,
+): Promise<Result<string | null>> {
+  const result = await requestRedmine(
+    redmineEndpoint(context.baseUrl, `users/${userId}.json`),
+    context.apiKey,
+    {},
+    undefined,
+    signal,
+  );
+  if ("error" in result) return result;
+  if (result.value.status === 403 || result.value.status === 404) {
+    return { value: null };
+  }
+  if (!result.value.ok) {
+    return { error: await redmineHttpError(result.value, context.apiKey) };
+  }
+
+  let payload: unknown;
+  try {
+    payload = await result.value.json();
+  } catch {
+    return {
+      error: errorResponse("Redmine returned invalid user details.", 502),
+    };
+  }
+  if (
+    !isRecord(payload) ||
+    !isRecord(payload.user) ||
+    payload.user.id !== userId ||
+    typeof payload.user.firstname !== "string" ||
+    typeof payload.user.lastname !== "string"
+  ) {
+    return {
+      error: errorResponse("Redmine returned invalid user details.", 502),
+    };
+  }
+
+  const fullName = `${payload.user.firstname} ${payload.user.lastname}`.trim();
+  return { value: fullName || null };
 }
 
 export function issueBelongsToTarget(

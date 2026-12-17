@@ -3,9 +3,11 @@ import {
   isRecord,
   isValidEstimatedCompletionTime,
   isValidSupportPoints,
+  type RedmineIssue,
 } from "@/lib/redmine";
 import {
   fetchRedmineIssue,
+  fetchRedmineUserName,
   getRedmineContext,
   issueBelongsToTarget,
   redmineEndpoint,
@@ -24,6 +26,25 @@ function normalizeCustomFieldName(name: string) {
     .replace(/:\s*$/, "")
     .trim()
     .toLocaleLowerCase("en");
+}
+
+function getJournalAssigneeIds(issue: RedmineIssue) {
+  const ids = new Set<number>();
+  for (const journal of issue.journals ?? []) {
+    for (const detail of journal.details ?? []) {
+      if (detail.name !== "assigned_to_id") continue;
+      for (const value of [detail.old_value, detail.new_value]) {
+        const id =
+          typeof value === "number"
+            ? value
+            : typeof value === "string" && /^[1-9]\d*$/.test(value)
+              ? Number(value)
+              : NaN;
+        if (Number.isSafeInteger(id) && id > 0) ids.add(id);
+      }
+    }
+  }
+  return Array.from(ids);
 }
 
 export async function GET(
@@ -54,6 +75,7 @@ export async function GET(
     redmineContext,
     issueId,
     request.signal,
+    ["attachments", "relations", "journals"],
   );
   if ("error" in issueResult) return issueResult.error;
   if (!issueBelongsToTarget(issueResult.value, redmineContext.currentUserId)) {
@@ -66,8 +88,43 @@ export async function GET(
     );
   }
 
+  const assigneeIds = getJournalAssigneeIds(issueResult.value);
+  const groupNames = new Map(
+    redmineContext.currentUserGroups.map(({ id: groupId, name }) => [
+      groupId,
+      name,
+    ]),
+  );
+  const userIds = assigneeIds.filter(
+    (assigneeId) => !groupNames.has(assigneeId),
+  );
+  const userNameResults = await Promise.all(
+    userIds.map((userId) =>
+      fetchRedmineUserName(redmineContext, userId, request.signal),
+    ),
+  );
+  const failedUserResult = userNameResults.find(
+    (result): result is { error: NextResponse } => "error" in result,
+  );
+  if (failedUserResult) return failedUserResult.error;
+
+  const userNames: Record<string, string> = {};
+  userIds.forEach((userId, index) => {
+    const result = userNameResults[index];
+    if ("error" in result) return;
+    if (result.value) userNames[String(userId)] = result.value;
+  });
+
+  const journalAssigneeNames: Record<string, string> = {};
+  for (const assigneeId of assigneeIds) {
+    journalAssigneeNames[String(assigneeId)] =
+      groupNames.get(assigneeId) ??
+      userNames[String(assigneeId)] ??
+      `Assignee #${assigneeId}`;
+  }
+
   return NextResponse.json(
-    { issue: issueResult.value },
+    { issue: issueResult.value, journalAssigneeNames },
     { headers: { "Cache-Control": "no-store, max-age=0" } },
   );
 }

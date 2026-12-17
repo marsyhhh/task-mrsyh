@@ -9,6 +9,38 @@ export interface RedmineCustomField {
   value: unknown;
 }
 
+export interface RedmineIssueAttachment {
+  id: number;
+  filename: string;
+  filesize?: number;
+  content_url?: string;
+  description?: string;
+  created_on?: string;
+  author?: RedmineNamedEntity;
+}
+
+export interface RedmineIssueRelation {
+  id: number;
+  issue_id: number;
+  issue_to_id: number;
+  relation_type: string;
+}
+
+export interface RedmineJournalDetail {
+  property: string;
+  name: string;
+  old_value?: unknown;
+  new_value?: unknown;
+}
+
+export interface RedmineIssueJournal {
+  id: number;
+  user: RedmineNamedEntity;
+  notes: string;
+  created_on: string;
+  details?: RedmineJournalDetail[];
+}
+
 export const ESTIMATED_COMPLETION_OPTIONS = [
   "15 Menit",
   "30 Menit",
@@ -65,6 +97,9 @@ export interface RedmineIssue {
   priority: RedmineNamedEntity;
   assigned_to?: RedmineNamedEntity | null;
   custom_fields?: RedmineCustomField[];
+  attachments?: RedmineIssueAttachment[];
+  relations?: RedmineIssueRelation[];
+  journals?: RedmineIssueJournal[];
   updated_on: string;
   created_on: string;
   due_date?: string | null;
@@ -103,6 +138,58 @@ function isRedmineCustomField(value: unknown): value is RedmineCustomField {
   );
 }
 
+function isRedmineIssueAttachment(
+  value: unknown,
+): value is RedmineIssueAttachment {
+  return (
+    isRecord(value) &&
+    typeof value.id === "number" &&
+    typeof value.filename === "string" &&
+    (value.filesize === undefined || typeof value.filesize === "number") &&
+    (value.content_url === undefined ||
+      typeof value.content_url === "string") &&
+    (value.description === undefined ||
+      typeof value.description === "string") &&
+    (value.created_on === undefined || typeof value.created_on === "string") &&
+    (value.author === undefined || isNamedEntity(value.author))
+  );
+}
+
+function isRedmineIssueRelation(
+  value: unknown,
+): value is RedmineIssueRelation {
+  return (
+    isRecord(value) &&
+    typeof value.id === "number" &&
+    typeof value.issue_id === "number" &&
+    typeof value.issue_to_id === "number" &&
+    typeof value.relation_type === "string"
+  );
+}
+
+function isRedmineJournalDetail(
+  value: unknown,
+): value is RedmineJournalDetail {
+  return (
+    isRecord(value) &&
+    typeof value.property === "string" &&
+    typeof value.name === "string"
+  );
+}
+
+function isRedmineIssueJournal(value: unknown): value is RedmineIssueJournal {
+  return (
+    isRecord(value) &&
+    typeof value.id === "number" &&
+    isNamedEntity(value.user) &&
+    typeof value.notes === "string" &&
+    typeof value.created_on === "string" &&
+    (value.details === undefined ||
+      (Array.isArray(value.details) &&
+        value.details.every(isRedmineJournalDetail)))
+  );
+}
+
 export function isRedmineIssue(value: unknown): value is RedmineIssue {
   return (
     isRecord(value) &&
@@ -124,6 +211,15 @@ export function isRedmineIssue(value: unknown): value is RedmineIssue {
     (value.custom_fields === undefined ||
       (Array.isArray(value.custom_fields) &&
         value.custom_fields.every(isRedmineCustomField))) &&
+    (value.attachments === undefined ||
+      (Array.isArray(value.attachments) &&
+        value.attachments.every(isRedmineIssueAttachment))) &&
+    (value.relations === undefined ||
+      (Array.isArray(value.relations) &&
+        value.relations.every(isRedmineIssueRelation))) &&
+    (value.journals === undefined ||
+      (Array.isArray(value.journals) &&
+        value.journals.every(isRedmineIssueJournal))) &&
     (value.due_date === undefined ||
       value.due_date === null ||
       typeof value.due_date === "string")
