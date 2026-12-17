@@ -20,7 +20,7 @@ const VALID_BUCKETS = new Set<RedmineIssueBucket>([
   "completed",
   "all",
 ]);
-const VALID_PAGE_SIZES = new Set([25, 50, 100]);
+const VALID_PAGE_SIZES = new Set([5, 10, 25, 50, 100]);
 const MAX_ISSUE_OFFSET = 5_000;
 
 function errorResponse(message: string, status: number) {

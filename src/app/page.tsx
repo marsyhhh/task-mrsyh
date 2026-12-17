@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -30,6 +29,27 @@ const DEPLOYED_ALLOWED_STATUS_NAMES = [
   "Closed",
   "Test-Failed",
 ];
+const SUPPORT_POINTS_FIELD_NAME = "Poin Support";
+const ESTIMATED_COMPLETION_FIELD_NAME = "Estimasi Waktu Pengerjaan:";
+const ESTIMATED_COMPLETION_LABEL = "Estimated Completion Time";
+const ESTIMATED_COMPLETION_OPTIONS = [
+  "15 menit",
+  "30 menit",
+  "45 menit",
+  "1 jam",
+] as const;
+
+type TaskSortColumn =
+  | "status"
+  | "priority"
+  | "start-date"
+  | "due-date"
+  | "updated";
+type TaskSortDirection = "asc" | "desc";
+type TaskSortConfig = {
+  column: TaskSortColumn;
+  direction: TaskSortDirection;
+};
 
 type IconName =
   | "grid"
@@ -48,6 +68,11 @@ type IconName =
 type TrackedSnapshotRequest = {
   controller: AbortController;
   promise: Promise<boolean>;
+};
+
+type IssueDetailsRequest = {
+  issueId: number;
+  controller: AbortController;
 };
 
 type IssueSnapshotMessage =
@@ -628,12 +653,98 @@ function relativeTime(value: string) {
 
 function formatDate(value: string) {
   if (!value) return "—";
-  const date = new Date(`${value}T00:00:00`);
+  const dateKey = value.slice(0, 10);
+  const date = new Date(`${dateKey}T00:00:00`);
   if (Number.isNaN(date.getTime())) return "—";
   return new Intl.DateTimeFormat("en-US", {
     day: "numeric",
     month: "short",
   }).format(date);
+}
+
+function normalizeCustomFieldName(name: string) {
+  return name
+    .normalize("NFC")
+    .trim()
+    .replace(/:\s*$/, "")
+    .trim()
+    .toLocaleLowerCase("en");
+}
+
+function getIssueCustomFieldValue(issue: RedmineIssue, fieldName: string) {
+  const matchingFields =
+    issue.custom_fields?.filter(
+      (field) =>
+        normalizeCustomFieldName(field.name) ===
+        normalizeCustomFieldName(fieldName),
+    ) ?? [];
+  if (matchingFields.length !== 1) return "";
+
+  const value = matchingFields[0].value;
+  return typeof value === "string" || typeof value === "number"
+    ? String(value)
+    : "";
+}
+
+function hasIssueCustomField(issue: RedmineIssue, fieldName: string) {
+  return (
+    issue.custom_fields?.filter(
+      (field) =>
+        normalizeCustomFieldName(field.name) ===
+        normalizeCustomFieldName(fieldName),
+    ).length === 1
+  );
+}
+
+function sortTaskIssues(
+  issues: RedmineIssue[],
+  { column, direction }: TaskSortConfig,
+) {
+  const multiplier = direction === "asc" ? 1 : -1;
+  return [...issues].sort((left, right) => {
+    let comparison: number;
+    if (column === "status") {
+      comparison = left.status.name.localeCompare(right.status.name, undefined, {
+        sensitivity: "base",
+      });
+    } else if (column === "priority") {
+      comparison = left.priority.name.localeCompare(
+        right.priority.name,
+        undefined,
+        { sensitivity: "base" },
+      );
+    } else {
+      const leftValue =
+        column === "start-date"
+          ? left.created_on
+          : column === "due-date"
+            ? left.due_date
+            : left.updated_on;
+      const rightValue =
+        column === "start-date"
+          ? right.created_on
+          : column === "due-date"
+            ? right.due_date
+            : right.updated_on;
+      const leftTimestamp =
+        leftValue && Number.isFinite(Date.parse(leftValue))
+          ? Date.parse(leftValue)
+          : null;
+      const rightTimestamp =
+        rightValue && Number.isFinite(Date.parse(rightValue))
+          ? Date.parse(rightValue)
+          : null;
+      if (leftTimestamp === null || rightTimestamp === null) {
+        if (leftTimestamp === rightTimestamp) return left.id - right.id;
+        return leftTimestamp === null ? 1 : -1;
+      }
+      comparison = leftTimestamp - rightTimestamp;
+    }
+
+    return comparison === 0
+      ? left.id - right.id
+      : comparison * multiplier;
+  });
 }
 
 export default function Home() {
@@ -644,7 +755,8 @@ export default function Home() {
   const [error, setError] = useState("");
   const [liveError, setLiveError] = useState("");
   const [bucket, setBucket] = useState<RedmineIssueBucket>("new-task");
-  const [pageSize, setPageSize] = useState(25);
+  const [taskSearch, setTaskSearch] = useState("");
+  const [pageSize, setPageSize] = useState(5);
   const [page, setPage] = useState(1);
   const [snapshotComplete, setSnapshotComplete] = useState(false);
   const [issueCounts, setIssueCounts] =
@@ -671,16 +783,27 @@ export default function Home() {
   >(null);
   const [statusOptionsLoading, setStatusOptionsLoading] = useState(false);
   const [statusOptionsError, setStatusOptionsError] = useState("");
+  const [issueDetailsLoading, setIssueDetailsLoading] = useState(false);
+  const [issueDetailsError, setIssueDetailsError] = useState("");
   const [selectedStatusId, setSelectedStatusId] = useState<number | null>(null);
   const [note, setNote] = useState("");
+  const [supportPoints, setSupportPoints] = useState("");
+  const [estimatedCompletionTime, setEstimatedCompletionTime] = useState("");
+  const [sortConfig, setSortConfig] = useState<TaskSortConfig | null>({
+    column: "updated",
+    direction: "desc",
+  });
   const [savingIssueId, setSavingIssueId] = useState<number | null>(null);
   const [saveError, setSaveError] = useState("");
   const [saveMessage, setSaveMessage] = useState("");
+  const taskDialogRef = useRef<HTMLDialogElement | null>(null);
+  const detailTriggerRef = useRef<HTMLButtonElement | null>(null);
   const snapshotRequest = useRef<TrackedSnapshotRequest | null>(null);
   const snapshotBuilding = useRef<Map<number, RedmineIssue> | null>(null);
   const livePollController = useRef<AbortController | null>(null);
   const liveCursor = useRef<string | null>(null);
   const statusRequest = useRef<Promise<RedmineIssueStatus[]> | null>(null);
+  const issueDetailsRequest = useRef<IssueDetailsRequest | null>(null);
   const allIssuesRef = useRef(allIssues);
   const snapshotCompleteRef = useRef(snapshotComplete);
   const statusOptionsRef = useRef(statusOptions);
@@ -707,6 +830,13 @@ export default function Home() {
       window.clearTimeout(timer);
     };
   }, []);
+
+  useEffect(
+    () => () => {
+      issueDetailsRequest.current?.controller.abort();
+    },
+    [],
+  );
 
   const fetchSnapshot = useCallback(
     (manualRefresh = false): Promise<boolean> => {
@@ -1098,13 +1228,69 @@ export default function Home() {
       ),
     [allIssues, bucket, statusOptions],
   );
-  const lastPage = Math.max(1, Math.ceil(bucketIssues.length / pageSize));
+  const normalizedTaskSearch = taskSearch.trim().toLocaleLowerCase("en");
+  const searchedIssues = useMemo(() => {
+    if (!normalizedTaskSearch) return bucketIssues;
+    return bucketIssues.filter((issue) =>
+      [
+        String(issue.id),
+        issue.subject,
+        issue.project.name,
+        issue.tracker.name,
+        issue.status.name,
+        issue.priority.name,
+      ].some((value) =>
+        value.toLocaleLowerCase("en").includes(normalizedTaskSearch),
+      ),
+    );
+  }, [bucketIssues, normalizedTaskSearch]);
+  const sortedIssues = useMemo(
+    () =>
+      sortConfig ? sortTaskIssues(searchedIssues, sortConfig) : searchedIssues,
+    [searchedIssues, sortConfig],
+  );
+  const lastPage = Math.max(1, Math.ceil(searchedIssues.length / pageSize));
   const currentPage = Math.min(page, lastPage);
   const issues = useMemo(
     () =>
-      bucketIssues.slice((currentPage - 1) * pageSize, currentPage * pageSize),
-    [bucketIssues, currentPage, pageSize],
+      sortedIssues.slice(
+        (currentPage - 1) * pageSize,
+        currentPage * pageSize,
+      ),
+    [sortedIssues, currentPage, pageSize],
   );
+  const expandedIssue =
+    expandedIssueId === null
+      ? null
+      : (allIssues.find(({ id }) => id === expandedIssueId) ?? null);
+  const expandedIssueStatusOptions = expandedIssue
+    ? getStatusOptionsForIssue(expandedIssue, statusOptions ?? [])
+    : [];
+  const missingDeployedStatusNames =
+    expandedIssue &&
+    isCurrentlyDeployed(expandedIssue) &&
+    statusOptions
+      ? getMissingDeployedStatusNames(statusOptions)
+      : [];
+  const selectedStatusIsAvailable = expandedIssueStatusOptions.some(
+    (status) => status.id === (selectedStatusId ?? expandedIssue?.status.id),
+  );
+  const hasSupportPointsField = expandedIssue
+    ? hasIssueCustomField(expandedIssue, SUPPORT_POINTS_FIELD_NAME)
+    : false;
+  const hasEstimatedCompletionField = expandedIssue
+    ? hasIssueCustomField(expandedIssue, ESTIMATED_COMPLETION_FIELD_NAME)
+    : false;
+  const hasCurrentEstimatedCompletionOption =
+    ESTIMATED_COMPLETION_OPTIONS.some(
+      (option) => option === estimatedCompletionTime,
+    );
+  const missingCustomFieldNames = [
+    ...(!hasSupportPointsField ? [SUPPORT_POINTS_FIELD_NAME] : []),
+    ...(!hasEstimatedCompletionField
+      ? [ESTIMATED_COMPLETION_FIELD_NAME]
+      : []),
+  ];
   const hasMore = currentPage < lastPage;
   const assignedIssuesForChart = useMemo(
     () => allIssues.filter(issueIsAssignedToTarget),
@@ -1128,6 +1314,63 @@ export default function Home() {
     () => getWeeklyChartGeometry(weeklyTaskCounts),
     [weeklyTaskCounts],
   );
+
+  useEffect(() => {
+    const dialog = taskDialogRef.current;
+    if (!dialog) return;
+    if (expandedIssue && !dialog.open) {
+      dialog.showModal();
+    } else if (!expandedIssue && dialog.open) {
+      dialog.close();
+    }
+  }, [expandedIssue]);
+
+  function toggleSort(column: TaskSortColumn) {
+    setSortConfig((current) => {
+      if (current?.column !== column) {
+        return { column, direction: "asc" };
+      }
+      if (current.direction === "asc") {
+        return { column, direction: "desc" };
+      }
+      return null;
+    });
+    setPage(1);
+  }
+
+  function sortableHeader(column: TaskSortColumn, label: string) {
+    const active = sortConfig?.column === column;
+    const nextAction =
+      active && sortConfig.direction === "desc"
+        ? "clear sorting"
+        : active
+          ? "descending"
+          : "ascending";
+    return (
+      <th
+        aria-sort={
+          active
+            ? sortConfig?.direction === "asc"
+              ? "ascending"
+              : "descending"
+            : "none"
+        }
+        key={column}
+      >
+        <button
+          className={`sort-header ${active ? "active" : ""}`}
+          type="button"
+          aria-label={`Sort by ${label} ${nextAction}`}
+          onClick={() => toggleSort(column)}
+        >
+          {label}
+          <span aria-hidden="true">
+            {active ? (sortConfig?.direction === "asc" ? "↑" : "↓") : "↕"}
+          </span>
+        </button>
+      </th>
+    );
+  }
 
   const loadStatusOptions = useCallback(() => {
     if (statusOptions) return Promise.resolve(statusOptions);
@@ -1176,17 +1419,124 @@ export default function Home() {
     return trackedRequest;
   }, [statusOptions]);
 
-  async function toggleIssueDetails(issue: RedmineIssue) {
+  async function loadIssueDetails(
+    issue: RedmineIssue,
+    request: IssueDetailsRequest,
+  ) {
+    try {
+      const response = await fetch(`/api/issues/${issue.id}`, {
+        cache: "no-store",
+        signal: request.controller.signal,
+      });
+      const payload: unknown = await response.json();
+      if (!response.ok) {
+        const message =
+          isRecord(payload) && typeof payload.error === "string"
+            ? payload.error
+            : "Redmine issue details could not be loaded.";
+        throw new Error(message);
+      }
+      if (!isRecord(payload) || !isRedmineIssue(payload.issue)) {
+        throw new Error("Redmine returned invalid issue details.");
+      }
+      if (issueDetailsRequest.current !== request) return;
+
+      const currentIssue =
+        allIssuesRef.current.find(({ id }) => id === issue.id) ?? issue;
+      const enrichedIssue: RedmineIssue = {
+        ...currentIssue,
+        custom_fields: payload.issue.custom_fields,
+      };
+      const nextIssues = mergeIssues(allIssuesRef.current, [enrichedIssue]);
+      allIssuesRef.current = nextIssues;
+      setAllIssues(nextIssues);
+
+      if (snapshotBuilding.current) {
+        const buildingIssues = mergeIssues(
+          Array.from(snapshotBuilding.current.values()),
+          [enrichedIssue],
+        );
+        snapshotBuilding.current.clear();
+        for (const buildingIssue of buildingIssues) {
+          snapshotBuilding.current.set(buildingIssue.id, buildingIssue);
+        }
+      }
+
+      const updatedIssue =
+        nextIssues.find(({ id }) => id === issue.id) ?? enrichedIssue;
+      setSupportPoints(
+        getIssueCustomFieldValue(updatedIssue, SUPPORT_POINTS_FIELD_NAME),
+      );
+      setEstimatedCompletionTime(
+        getIssueCustomFieldValue(
+          updatedIssue,
+          ESTIMATED_COMPLETION_FIELD_NAME,
+        ),
+      );
+    } catch (caught) {
+      if (
+        request.controller.signal.aborted ||
+        issueDetailsRequest.current !== request
+      ) {
+        return;
+      }
+      setIssueDetailsError(
+        caught instanceof Error
+          ? caught.message
+          : "Redmine issue details could not be loaded.",
+      );
+    } finally {
+      if (issueDetailsRequest.current === request) {
+        issueDetailsRequest.current = null;
+        setIssueDetailsLoading(false);
+      }
+    }
+  }
+
+  function closeIssueDetails() {
+    if (issueDetailsRequest.current) {
+      issueDetailsRequest.current.controller.abort();
+      issueDetailsRequest.current = null;
+    }
+    setIssueDetailsLoading(false);
+    setIssueDetailsError("");
+    setExpandedIssueId(null);
+    if (taskDialogRef.current?.open) {
+      taskDialogRef.current.close();
+    }
+    if (detailTriggerRef.current?.isConnected) {
+      detailTriggerRef.current.focus();
+    }
+  }
+
+  async function toggleIssueDetails(
+    issue: RedmineIssue,
+    trigger: HTMLButtonElement,
+  ) {
     if (expandedIssueId === issue.id) {
-      setExpandedIssueId(null);
+      closeIssueDetails();
       return;
     }
 
+    issueDetailsRequest.current?.controller.abort();
+    detailTriggerRef.current = trigger;
+    const request: IssueDetailsRequest = {
+      issueId: issue.id,
+      controller: new AbortController(),
+    };
+    issueDetailsRequest.current = request;
     setExpandedIssueId(issue.id);
     setSelectedStatusId(issue.status.id);
+    setIssueDetailsLoading(true);
+    setIssueDetailsError("");
     setNote("");
+    setSupportPoints(getIssueCustomFieldValue(issue, SUPPORT_POINTS_FIELD_NAME));
+    setEstimatedCompletionTime(
+      getIssueCustomFieldValue(issue, ESTIMATED_COMPLETION_FIELD_NAME),
+    );
     setSaveError("");
     setSaveMessage("");
+    void loadIssueDetails(issue, request);
     try {
       await loadStatusOptions();
     } catch {
@@ -1209,6 +1559,63 @@ export default function Home() {
       return;
     }
 
+    const supportPointsChanged =
+      supportPoints !==
+      getIssueCustomFieldValue(issue, SUPPORT_POINTS_FIELD_NAME);
+    const estimatedCompletionTimeChanged =
+      estimatedCompletionTime !==
+      getIssueCustomFieldValue(issue, ESTIMATED_COMPLETION_FIELD_NAME);
+    if (
+      supportPointsChanged &&
+      !hasIssueCustomField(issue, SUPPORT_POINTS_FIELD_NAME)
+    ) {
+      setSaveError(
+        `Redmine did not return the "${SUPPORT_POINTS_FIELD_NAME}" field for this task.`,
+      );
+      return;
+    }
+    if (
+      supportPointsChanged &&
+      supportPoints !== "" &&
+      !/^\d+(?:\.\d+)?$/.test(supportPoints)
+    ) {
+      setSaveError("Poin Support must be a non-negative number using a dot for decimals.");
+      return;
+    }
+    if (
+      estimatedCompletionTimeChanged &&
+      !hasIssueCustomField(issue, ESTIMATED_COMPLETION_FIELD_NAME)
+    ) {
+      setSaveError(
+        `Redmine did not return the "${ESTIMATED_COMPLETION_FIELD_NAME}" field for this task.`,
+      );
+      return;
+    }
+    if (
+      estimatedCompletionTimeChanged &&
+      estimatedCompletionTime !== "" &&
+      !ESTIMATED_COMPLETION_OPTIONS.some(
+        (option) => option === estimatedCompletionTime,
+      )
+    ) {
+      setSaveError("Choose a valid estimated completion time.");
+      return;
+    }
+
+    const customFieldChanges = new Map<string, string>();
+    if (supportPointsChanged) {
+      customFieldChanges.set(
+        normalizeCustomFieldName(SUPPORT_POINTS_FIELD_NAME),
+        supportPoints,
+      );
+    }
+    if (estimatedCompletionTimeChanged) {
+      customFieldChanges.set(
+        normalizeCustomFieldName(ESTIMATED_COMPLETION_FIELD_NAME),
+        estimatedCompletionTime,
+      );
+    }
+
     setSavingIssueId(issue.id);
     setSaveError("");
     setSaveMessage("");
@@ -1220,6 +1627,10 @@ export default function Home() {
         body: JSON.stringify({
           statusId: selectedStatusId,
           ...(note.trim() ? { note: note.trim() } : {}),
+          ...(supportPointsChanged ? { supportPoints } : {}),
+          ...(estimatedCompletionTimeChanged
+            ? { estimatedCompletionTime }
+            : {}),
         }),
       });
       const payload: unknown = await response.json();
@@ -1235,6 +1646,18 @@ export default function Home() {
       const updatedIssue: RedmineIssue = {
         ...issue,
         status: { id: selectedStatus.id, name: selectedStatus.name },
+        ...(customFieldChanges.size > 0
+          ? {
+              custom_fields: issue.custom_fields?.map((field) => {
+                const nextValue = customFieldChanges.get(
+                  normalizeCustomFieldName(field.name),
+                );
+                return nextValue === undefined
+                  ? field
+                  : { ...field, value: nextValue };
+              }),
+            }
+          : {}),
         updated_on: new Date().toISOString(),
       };
       const nextIssues = mergeIssues(allIssuesRef.current, [updatedIssue]);
@@ -1266,10 +1689,13 @@ export default function Home() {
       setLastUpdated(updatedIssue.updated_on);
       setNote("");
       setSaveMessage(
-        note.trim()
-          ? "The status and public note were sent to Redmine."
-          : "The status was updated in Redmine.",
+        customFieldChanges.size > 0
+          ? "The task status and detail fields were updated in Redmine."
+          : note.trim()
+            ? "The status and public note were sent to Redmine."
+            : "The status was updated in Redmine.",
       );
+      closeIssueDetails();
     } catch (caught) {
       setSaveError(
         caught instanceof Error
@@ -1383,28 +1809,57 @@ export default function Home() {
                 <div className="heading-line">
                   <h2 id="ticket-heading">My tasks</h2>
                   <span className="heading-count">
-                    {redmineBaseUrl ? issues.length : "—"}
+                    {redmineBaseUrl ? searchedIssues.length : "—"}
                   </span>
                 </div>
                 <p>Tasks assigned to you or listing you as Follow Up By.</p>
               </div>
-              {notificationPermissionChecked &&
-                notificationPermission === "default" && (
-                  <button
-                    className="button notification-cta"
-                    type="button"
-                    onClick={() => void requestNotificationPermission()}
-                  >
-                    <Icon name="bell" size={16} />
-                    Enable desktop notifications
-                  </button>
+              <div className="section-heading-tools">
+                {notificationPermissionChecked &&
+                  notificationPermission === "default" && (
+                    <button
+                      className="button notification-cta"
+                      type="button"
+                      onClick={() => void requestNotificationPermission()}
+                    >
+                      <Icon name="bell" size={16} />
+                      Enable desktop notifications
+                    </button>
+                  )}
+                {notificationPermission === "granted" && (
+                  <span className="notification-status">
+                    <Icon name="bell" size={15} />
+                    Desktop notifications enabled
+                  </span>
                 )}
-              {notificationPermission === "granted" && (
-                <span className="notification-status">
-                  <Icon name="bell" size={15} />
-                  Desktop notifications enabled
-                </span>
-              )}
+                <div className="task-search">
+                  <Icon name="search" size={16} />
+                  <input
+                    type="text"
+                    role="searchbox"
+                    aria-label="Search tasks in the current tab"
+                    placeholder="Search tasks..."
+                    value={taskSearch}
+                    onChange={(event) => {
+                      setTaskSearch(event.target.value);
+                      setPage(1);
+                    }}
+                  />
+                  {taskSearch && (
+                    <button
+                      className="task-search-clear"
+                      type="button"
+                      aria-label="Clear task search"
+                      onClick={() => {
+                        setTaskSearch("");
+                        setPage(1);
+                      }}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
 
             {summaryError && (
@@ -1526,15 +1981,24 @@ export default function Home() {
               </div>
             </div>
 
-            <div className="ticket-table-wrap">
+            <div className="mobile-table-hint" aria-hidden="true">
+              Swipe horizontally to see all columns <span>→</span>
+            </div>
+            <div
+              className="ticket-table-wrap"
+              role="region"
+              aria-label="Task table. Scroll horizontally to view all columns."
+              tabIndex={0}
+            >
               <table className="ticket-table">
                 <thead>
                   <tr>
                     <th>TASK</th>
-                    <th>STATUS</th>
-                    <th>PRIORITY</th>
-                    <th>DUE DATE</th>
-                    <th>UPDATED</th>
+                    {sortableHeader("status", "STATUS")}
+                    {sortableHeader("priority", "PRIORITY")}
+                    {sortableHeader("start-date", "START DATE")}
+                    {sortableHeader("due-date", "DUE DATE")}
+                    {sortableHeader("updated", "UPDATED")}
                     <th>
                       <span className="sr-only">Open task</span>
                     </th>
@@ -1543,7 +2007,7 @@ export default function Home() {
                 <tbody>
                   {loading && issues.length === 0 ? (
                     <tr>
-                      <td className="empty-cell loading-cell" colSpan={6}>
+                      <td className="empty-cell loading-cell" colSpan={7}>
                         <span className="table-loader" role="status">
                           <span className="table-spinner" />
                           <span>Loading all task data...</span>
@@ -1552,30 +2016,19 @@ export default function Home() {
                     </tr>
                   ) : issues.length === 0 ? (
                     <tr>
-                      <td className="empty-cell" colSpan={6}>
+                      <td className="empty-cell" colSpan={7}>
                         {error
                           ? "Tasks could not be loaded. Check the Redmine connection and try again."
-                          : "No tasks found in this tab."}
+                          : normalizedTaskSearch
+                            ? loading
+                              ? "No matching tasks have loaded yet. Results may appear as the snapshot continues loading."
+                              : `No tasks match “${taskSearch.trim()}” in this tab.`
+                            : "No tasks found in this tab."}
                       </td>
                     </tr>
                   ) : (
-                    issues.map((issue) => {
-                      const issueStatusOptions = getStatusOptionsForIssue(
-                        issue,
-                        statusOptions ?? [],
-                      );
-                      const missingDeployedStatusNames =
-                        isCurrentlyDeployed(issue) && statusOptions
-                          ? getMissingDeployedStatusNames(statusOptions)
-                          : [];
-                      const selectedStatusIsAvailable = issueStatusOptions.some(
-                        (status) =>
-                          status.id === (selectedStatusId ?? issue.status.id),
-                      );
-
-                      return (
-                        <Fragment key={issue.id}>
-                          <tr>
+                    issues.map((issue) => (
+                          <tr key={issue.id}>
                             <td>
                               <div className="ticket-cell">
                                 <a
@@ -1603,8 +2056,19 @@ export default function Home() {
                                       : `Open details for task ${issue.id}`
                                   }
                                   aria-expanded={expandedIssueId === issue.id}
-                                  onClick={() => void toggleIssueDetails(issue)}
+                                  aria-haspopup="dialog"
+                                  onClick={(event) =>
+                                    void toggleIssueDetails(
+                                      issue,
+                                      event.currentTarget,
+                                    )
+                                  }
                                 >
+                                  <span>
+                                    {expandedIssueId === issue.id
+                                      ? "Close"
+                                      : "Details"}
+                                  </span>
                                   <Icon name="chevron" size={15} />
                                 </button>
                               </div>
@@ -1624,6 +2088,9 @@ export default function Home() {
                                 <span className="priority-mark">↑</span>
                                 {issue.priority.name}
                               </span>
+                            </td>
+                            <td className="start-date">
+                              {formatDate(issue.created_on)}
                             </td>
                             <td className="due-date">
                               {issue.due_date
@@ -1645,130 +2112,7 @@ export default function Home() {
                               </a>
                             </td>
                           </tr>
-                          {expandedIssueId === issue.id && (
-                            <tr className="ticket-detail-row">
-                              <td colSpan={6}>
-                                <div className="ticket-details">
-                                  <section className="description-section">
-                                    <div className="detail-eyebrow">
-                                      DESCRIPTION
-                                    </div>
-                                    <div className="description-content">
-                                      {issue.description?.trim() ||
-                                        "This task has no description."}
-                                    </div>
-                                  </section>
-                                  <form
-                                    className="issue-editor"
-                                    onSubmit={(event) => {
-                                      event.preventDefault();
-                                      void saveIssue(issue);
-                                    }}
-                                  >
-                                    <div className="editor-title">
-                                      Update task
-                                    </div>
-                                    <label className="editor-field">
-                                      <span>Status</span>
-                                      <select
-                                        value={
-                                          selectedStatusId ?? issue.status.id
-                                        }
-                                        onChange={(event) =>
-                                          setSelectedStatusId(
-                                            Number(event.target.value),
-                                          )
-                                        }
-                                        disabled={
-                                          statusOptionsLoading ||
-                                          !issueStatusOptions.length
-                                        }
-                                      >
-                                        {issueStatusOptions.map((status) => (
-                                          <option
-                                            key={status.id}
-                                            value={status.id}
-                                          >
-                                            {status.name}
-                                          </option>
-                                        ))}
-                                      </select>
-                                    </label>
-                                    {missingDeployedStatusNames.length > 0 && (
-                                      <div
-                                        className="editor-feedback error"
-                                        role="alert"
-                                      >
-                                        Redmine is missing these expected
-                                        statuses:{" "}
-                                        {missingDeployedStatusNames.join(", ")}.
-                                      </div>
-                                    )}
-                                    <label className="editor-field">
-                                      <span>
-                                        Public note <b>Optional</b>
-                                      </span>
-                                      <textarea
-                                        value={note}
-                                        onChange={(event) =>
-                                          setNote(event.target.value)
-                                        }
-                                        placeholder="Optional public note..."
-                                        rows={4}
-                                      />
-                                    </label>
-                                    <p className="workflow-hint">
-                                      Redmine will check whether the status
-                                      transition is allowed by the task
-                                      workflow.
-                                    </p>
-                                    {statusOptionsLoading && (
-                                      <div className="editor-feedback">
-                                        Loading statuses...
-                                      </div>
-                                    )}
-                                    {statusOptionsError && (
-                                      <div
-                                        className="editor-feedback error"
-                                        role="alert"
-                                      >
-                                        {statusOptionsError}
-                                      </div>
-                                    )}
-                                    {saveError && (
-                                      <div
-                                        className="editor-feedback error"
-                                        role="alert"
-                                      >
-                                        {saveError}
-                                      </div>
-                                    )}
-                                    {saveMessage && (
-                                      <div className="editor-feedback success">
-                                        {saveMessage}
-                                      </div>
-                                    )}
-                                    <button
-                                      className="button save-ticket-button"
-                                      type="submit"
-                                      disabled={
-                                        savingIssueId === issue.id ||
-                                        !issueStatusOptions.length ||
-                                        !selectedStatusIsAvailable
-                                      }
-                                    >
-                                      {savingIssueId === issue.id
-                                        ? "Saving..."
-                                        : "Save to Redmine"}
-                                    </button>
-                                  </form>
-                                </div>
-                              </td>
-                            </tr>
-                          )}
-                        </Fragment>
-                      );
-                    })
+                    ))
                   )}
                 </tbody>
               </table>
@@ -1797,7 +2141,7 @@ export default function Home() {
                       setError("");
                     }}
                   >
-                    {[25, 50, 100].map((size) => (
+                    {[5, 10, 25, 50, 100].map((size) => (
                       <option key={size} value={size}>
                         {size}
                       </option>
@@ -1827,10 +2171,235 @@ export default function Home() {
                   className={`source-dot ${redmineBaseUrl ? "connected" : "pending"}`}
                 />
                 {redmineBaseUrl
-                  ? `Showing ${issues.length} tasks`
+                  ? normalizedTaskSearch
+                    ? `Showing ${issues.length} of ${searchedIssues.length} matching tasks`
+                    : `Showing ${issues.length} tasks`
                   : "Waiting for Redmine"}
               </span>
             </div>
+            <dialog
+              className="task-dialog"
+              ref={taskDialogRef}
+              aria-labelledby="task-dialog-title"
+              aria-modal="true"
+              onCancel={(event) => {
+                event.preventDefault();
+                closeIssueDetails();
+              }}
+              onClick={(event) => {
+                if (event.target === event.currentTarget) {
+                  closeIssueDetails();
+                }
+              }}
+            >
+              {expandedIssue && (
+                <>
+                  <header className="task-dialog-header">
+                    <div className="task-dialog-heading">
+                      <div className="detail-eyebrow">
+                        TASK #{expandedIssue.id}
+                      </div>
+                      <h2 id="task-dialog-title">{expandedIssue.subject}</h2>
+                      <p>
+                        {expandedIssue.project.name}
+                        <span aria-hidden="true"> · </span>
+                        {expandedIssue.tracker.name}
+                      </p>
+                    </div>
+                    <button
+                      className="task-dialog-close"
+                      type="button"
+                      aria-label={`Close details for task ${expandedIssue.id}`}
+                      onClick={closeIssueDetails}
+                    >
+                      <span aria-hidden="true">×</span>
+                    </button>
+                  </header>
+                  <div className="ticket-details task-dialog-body">
+                    <section className="description-section">
+                      <div className="detail-eyebrow">DESCRIPTION</div>
+                      <div className="description-content">
+                        {expandedIssue.description?.trim() ||
+                          "This task has no description."}
+                      </div>
+                    </section>
+                    <form
+                      className="issue-editor"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void saveIssue(expandedIssue);
+                      }}
+                    >
+                      <div className="editor-title">Update task</div>
+                      {issueDetailsError && (
+                        <div
+                          className="editor-feedback error"
+                          role="alert"
+                        >
+                          {issueDetailsError}
+                        </div>
+                      )}
+                      {!issueDetailsLoading &&
+                        !issueDetailsError &&
+                        missingCustomFieldNames.length > 0 && (
+                          <div
+                            className="editor-feedback error"
+                            role="status"
+                          >
+                            Redmine did not return{" "}
+                            {missingCustomFieldNames.join(" and ")} for this
+                            task. Make the custom field available to this
+                            task&apos;s tracker or project in Redmine.
+                          </div>
+                        )}
+                      <label className="editor-field">
+                        <span>Status</span>
+                        <select
+                          value={
+                            selectedStatusId ?? expandedIssue.status.id
+                          }
+                          onChange={(event) =>
+                            setSelectedStatusId(Number(event.target.value))
+                          }
+                          disabled={
+                            statusOptionsLoading ||
+                            !expandedIssueStatusOptions.length
+                          }
+                        >
+                          {expandedIssueStatusOptions.map((status) => (
+                            <option key={status.id} value={status.id}>
+                              {status.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="editor-field">
+                        <span>
+                          {SUPPORT_POINTS_FIELD_NAME}
+                          {issueDetailsLoading ? (
+                            <b>Loading...</b>
+                          ) : issueDetailsError ? (
+                            <b>Could not load</b>
+                          ) : !hasSupportPointsField ? (
+                            <b>Unavailable in Redmine</b>
+                          ) : null}
+                        </span>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={supportPoints}
+                          onChange={(event) =>
+                            setSupportPoints(event.target.value)
+                          }
+                          disabled={
+                            issueDetailsLoading ||
+                            Boolean(issueDetailsError) ||
+                            !hasSupportPointsField
+                          }
+                          placeholder="Enter support points"
+                        />
+                      </label>
+                      <label className="editor-field">
+                        <span>
+                          {ESTIMATED_COMPLETION_LABEL}
+                          {issueDetailsLoading ? (
+                            <b>Loading...</b>
+                          ) : issueDetailsError ? (
+                            <b>Could not load</b>
+                          ) : !hasEstimatedCompletionField ? (
+                            <b>Unavailable in Redmine</b>
+                          ) : null}
+                        </span>
+                        <select
+                          value={estimatedCompletionTime}
+                          onChange={(event) =>
+                            setEstimatedCompletionTime(event.target.value)
+                          }
+                          disabled={
+                            issueDetailsLoading ||
+                            Boolean(issueDetailsError) ||
+                            !hasEstimatedCompletionField
+                          }
+                        >
+                          <option value="">Not set</option>
+                          {estimatedCompletionTime &&
+                            !hasCurrentEstimatedCompletionOption && (
+                              <option
+                                value={estimatedCompletionTime}
+                                disabled
+                              >
+                                {estimatedCompletionTime} (current value)
+                              </option>
+                            )}
+                          {ESTIMATED_COMPLETION_OPTIONS.map((option) => (
+                            <option key={option} value={option}>
+                              {option}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {missingDeployedStatusNames.length > 0 && (
+                        <div
+                          className="editor-feedback error"
+                          role="alert"
+                        >
+                          Redmine is missing these expected statuses:{" "}
+                          {missingDeployedStatusNames.join(", ")}.
+                        </div>
+                      )}
+                      <label className="editor-field">
+                        <span>
+                          Public note <b>Optional</b>
+                        </span>
+                        <textarea
+                          value={note}
+                          onChange={(event) => setNote(event.target.value)}
+                          placeholder="Optional public note..."
+                          rows={4}
+                        />
+                      </label>
+                      <p className="workflow-hint">
+                        Redmine will check whether the status transition is
+                        allowed by the task workflow.
+                      </p>
+                      {statusOptionsLoading && (
+                        <div className="editor-feedback">
+                          Loading statuses...
+                        </div>
+                      )}
+                      {statusOptionsError && (
+                        <div className="editor-feedback error" role="alert">
+                          {statusOptionsError}
+                        </div>
+                      )}
+                      {saveError && (
+                        <div className="editor-feedback error" role="alert">
+                          {saveError}
+                        </div>
+                      )}
+                      {saveMessage && (
+                        <div className="editor-feedback success">
+                          {saveMessage}
+                        </div>
+                      )}
+                      <button
+                        className="button save-ticket-button"
+                        type="submit"
+                        disabled={
+                          savingIssueId === expandedIssue.id ||
+                          !expandedIssueStatusOptions.length ||
+                          !selectedStatusIsAvailable
+                        }
+                      >
+                        {savingIssueId === expandedIssue.id
+                          ? "Saving..."
+                          : "Save to Redmine"}
+                      </button>
+                    </form>
+                  </div>
+                </>
+              )}
+            </dialog>
           </section>
 
           <section
