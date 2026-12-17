@@ -33,10 +33,10 @@ const SUPPORT_POINTS_FIELD_NAME = "Poin Support";
 const ESTIMATED_COMPLETION_FIELD_NAME = "Estimasi Waktu Pengerjaan:";
 const ESTIMATED_COMPLETION_LABEL = "Estimated Completion Time";
 const ESTIMATED_COMPLETION_OPTIONS = [
-  "15 menit",
-  "30 menit",
-  "45 menit",
-  "1 jam",
+  "15 Menit",
+  "30 Menit",
+  "45 Menit",
+  "1 Jam",
 ] as const;
 
 type TaskSortColumn =
@@ -704,9 +704,13 @@ function sortTaskIssues(
   return [...issues].sort((left, right) => {
     let comparison: number;
     if (column === "status") {
-      comparison = left.status.name.localeCompare(right.status.name, undefined, {
-        sensitivity: "base",
-      });
+      comparison = left.status.name.localeCompare(
+        right.status.name,
+        undefined,
+        {
+          sensitivity: "base",
+        },
+      );
     } else if (column === "priority") {
       comparison = left.priority.name.localeCompare(
         right.priority.name,
@@ -741,9 +745,7 @@ function sortTaskIssues(
       comparison = leftTimestamp - rightTimestamp;
     }
 
-    return comparison === 0
-      ? left.id - right.id
-      : comparison * multiplier;
+    return comparison === 0 ? left.id - right.id : comparison * multiplier;
   });
 }
 
@@ -1253,10 +1255,7 @@ export default function Home() {
   const currentPage = Math.min(page, lastPage);
   const issues = useMemo(
     () =>
-      sortedIssues.slice(
-        (currentPage - 1) * pageSize,
-        currentPage * pageSize,
-      ),
+      sortedIssues.slice((currentPage - 1) * pageSize, currentPage * pageSize),
     [sortedIssues, currentPage, pageSize],
   );
   const expandedIssue =
@@ -1267,9 +1266,7 @@ export default function Home() {
     ? getStatusOptionsForIssue(expandedIssue, statusOptions ?? [])
     : [];
   const missingDeployedStatusNames =
-    expandedIssue &&
-    isCurrentlyDeployed(expandedIssue) &&
-    statusOptions
+    expandedIssue && isCurrentlyDeployed(expandedIssue) && statusOptions
       ? getMissingDeployedStatusNames(statusOptions)
       : [];
   const selectedStatusIsAvailable = expandedIssueStatusOptions.some(
@@ -1281,15 +1278,12 @@ export default function Home() {
   const hasEstimatedCompletionField = expandedIssue
     ? hasIssueCustomField(expandedIssue, ESTIMATED_COMPLETION_FIELD_NAME)
     : false;
-  const hasCurrentEstimatedCompletionOption =
-    ESTIMATED_COMPLETION_OPTIONS.some(
-      (option) => option === estimatedCompletionTime,
-    );
+  const hasCurrentEstimatedCompletionOption = ESTIMATED_COMPLETION_OPTIONS.some(
+    (option) => option === estimatedCompletionTime,
+  );
   const missingCustomFieldNames = [
     ...(!hasSupportPointsField ? [SUPPORT_POINTS_FIELD_NAME] : []),
-    ...(!hasEstimatedCompletionField
-      ? [ESTIMATED_COMPLETION_FIELD_NAME]
-      : []),
+    ...(!hasEstimatedCompletionField ? [ESTIMATED_COMPLETION_FIELD_NAME] : []),
   ];
   const hasMore = currentPage < lastPage;
   const assignedIssuesForChart = useMemo(
@@ -1468,10 +1462,7 @@ export default function Home() {
         getIssueCustomFieldValue(updatedIssue, SUPPORT_POINTS_FIELD_NAME),
       );
       setEstimatedCompletionTime(
-        getIssueCustomFieldValue(
-          updatedIssue,
-          ESTIMATED_COMPLETION_FIELD_NAME,
-        ),
+        getIssueCustomFieldValue(updatedIssue, ESTIMATED_COMPLETION_FIELD_NAME),
       );
     } catch (caught) {
       if (
@@ -1509,10 +1500,7 @@ export default function Home() {
     }
   }
 
-  async function toggleIssueDetails(
-    issue: RedmineIssue,
-    trigger: HTMLElement,
-  ) {
+  async function toggleIssueDetails(issue: RedmineIssue, trigger: HTMLElement) {
     if (expandedIssueId === issue.id) {
       closeIssueDetails();
       return;
@@ -1530,7 +1518,9 @@ export default function Home() {
     setIssueDetailsLoading(true);
     setIssueDetailsError("");
     setNote("");
-    setSupportPoints(getIssueCustomFieldValue(issue, SUPPORT_POINTS_FIELD_NAME));
+    setSupportPoints(
+      getIssueCustomFieldValue(issue, SUPPORT_POINTS_FIELD_NAME),
+    );
     setEstimatedCompletionTime(
       getIssueCustomFieldValue(issue, ESTIMATED_COMPLETION_FIELD_NAME),
     );
@@ -1579,7 +1569,9 @@ export default function Home() {
       supportPoints !== "" &&
       !/^\d+(?:\.\d+)?$/.test(supportPoints)
     ) {
-      setSaveError("Poin Support must be a non-negative number using a dot for decimals.");
+      setSaveError(
+        "Poin Support must be a non-negative number using a dot for decimals.",
+      );
       return;
     }
     if (
@@ -2028,73 +2020,71 @@ export default function Home() {
                     </tr>
                   ) : (
                     issues.map((issue) => (
-                          <tr key={issue.id}>
-                            <td>
-                              <div className="ticket-cell">
-                                <button
-                                  className="ticket-title-link"
-                                  type="button"
-                                  aria-label={`Open details for task ${issue.id}: ${issue.subject}`}
-                                  aria-haspopup="dialog"
-                                  aria-expanded={expandedIssueId === issue.id}
-                                  onClick={(event) =>
-                                    void toggleIssueDetails(
-                                      issue,
-                                      event.currentTarget,
-                                    )
-                                  }
-                                >
-                                  <span className="ticket-id">#{issue.id}</span>
-                                  <span className="ticket-main">
-                                    <strong>{issue.subject}</strong>
-                                    <span>
-                                      {issue.project.name}
-                                      <i />
-                                      {issue.tracker.name}
-                                    </span>
-                                  </span>
-                                </button>
-                              </div>
-                            </td>
-                            <td>
-                              <span
-                                className={`status-pill ${statusTone(issue.status.name)}`}
-                              >
-                                <span className="status-dot" />
-                                {issue.status.name}
+                      <tr key={issue.id}>
+                        <td>
+                          <div className="ticket-cell">
+                            <button
+                              className="ticket-title-link"
+                              type="button"
+                              aria-label={`Open details for task ${issue.id}: ${issue.subject}`}
+                              aria-haspopup="dialog"
+                              aria-expanded={expandedIssueId === issue.id}
+                              onClick={(event) =>
+                                void toggleIssueDetails(
+                                  issue,
+                                  event.currentTarget,
+                                )
+                              }
+                            >
+                              <span className="ticket-id">#{issue.id}</span>
+                              <span className="ticket-main">
+                                <strong>{issue.subject}</strong>
+                                <span>
+                                  {issue.project.name}
+                                  <i />
+                                  {issue.tracker.name}
+                                </span>
                               </span>
-                            </td>
-                            <td>
-                              <span
-                                className={`priority-label ${priorityTone(issue.priority.name)}`}
-                              >
-                                <span className="priority-mark">↑</span>
-                                {issue.priority.name}
-                              </span>
-                            </td>
-                            <td className="start-date">
-                              {formatDate(issue.created_on)}
-                            </td>
-                            <td className="due-date">
-                              {issue.due_date
-                                ? formatDate(issue.due_date)
-                                : "—"}
-                            </td>
-                            <td className="updated-cell">
-                              {relativeTime(issue.updated_on)}
-                            </td>
-                            <td>
-                              <a
-                                className="row-link"
-                                href={issueUrl(redmineBaseUrl, issue.id)}
-                                target="_blank"
-                                rel="noreferrer"
-                                aria-label={`Open task ${issue.id} in Redmine`}
-                              >
-                                <Icon name="arrow" size={16} />
-                              </a>
-                            </td>
-                          </tr>
+                            </button>
+                          </div>
+                        </td>
+                        <td>
+                          <span
+                            className={`status-pill ${statusTone(issue.status.name)}`}
+                          >
+                            <span className="status-dot" />
+                            {issue.status.name}
+                          </span>
+                        </td>
+                        <td>
+                          <span
+                            className={`priority-label ${priorityTone(issue.priority.name)}`}
+                          >
+                            <span className="priority-mark">↑</span>
+                            {issue.priority.name}
+                          </span>
+                        </td>
+                        <td className="start-date">
+                          {formatDate(issue.created_on)}
+                        </td>
+                        <td className="due-date">
+                          {issue.due_date ? formatDate(issue.due_date) : "—"}
+                        </td>
+                        <td className="updated-cell">
+                          {relativeTime(issue.updated_on)}
+                        </td>
+                        <td>
+                          <a
+                            className="row-link"
+                            href={issueUrl(redmineBaseUrl, issue.id)}
+                            target="_blank"
+                            rel="noreferrer"
+                            aria-label={`Open task ${issue.id} in Redmine`}
+                          >
+                            <Icon name="arrow" size={16} />
+                          </a>
+                        </td>
+                      </tr>
                     ))
                   )}
                 </tbody>
@@ -2215,20 +2205,14 @@ export default function Home() {
                     >
                       <div className="editor-title">Update task</div>
                       {issueDetailsError && (
-                        <div
-                          className="editor-feedback error"
-                          role="alert"
-                        >
+                        <div className="editor-feedback error" role="alert">
                           {issueDetailsError}
                         </div>
                       )}
                       {!issueDetailsLoading &&
                         !issueDetailsError &&
                         missingCustomFieldNames.length > 0 && (
-                          <div
-                            className="editor-feedback error"
-                            role="status"
-                          >
+                          <div className="editor-feedback error" role="status">
                             Redmine did not return{" "}
                             {missingCustomFieldNames.join(" and ")} for this
                             task. Make the custom field available to this
@@ -2238,9 +2222,7 @@ export default function Home() {
                       <label className="editor-field">
                         <span>Status</span>
                         <select
-                          value={
-                            selectedStatusId ?? expandedIssue.status.id
-                          }
+                          value={selectedStatusId ?? expandedIssue.status.id}
                           onChange={(event) =>
                             setSelectedStatusId(Number(event.target.value))
                           }
@@ -2307,10 +2289,7 @@ export default function Home() {
                           <option value="">Not set</option>
                           {estimatedCompletionTime &&
                             !hasCurrentEstimatedCompletionOption && (
-                              <option
-                                value={estimatedCompletionTime}
-                                disabled
-                              >
+                              <option value={estimatedCompletionTime} disabled>
                                 {estimatedCompletionTime} (current value)
                               </option>
                             )}
@@ -2322,10 +2301,7 @@ export default function Home() {
                         </select>
                       </label>
                       {missingDeployedStatusNames.length > 0 && (
-                        <div
-                          className="editor-feedback error"
-                          role="alert"
-                        >
+                        <div className="editor-feedback error" role="alert">
                           Redmine is missing these expected statuses:{" "}
                           {missingDeployedStatusNames.join(", ")}.
                         </div>
