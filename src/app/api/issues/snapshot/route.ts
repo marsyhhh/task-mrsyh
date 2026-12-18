@@ -2,11 +2,15 @@ import {
   fetchOwnedIssues,
   fetchRedmineIssueStatuses,
   getRedmineContext,
-  issueBelongsToTarget,
+  issueBelongsToDashboard,
   REDMINE_FOLLOW_UP_FIELD_ID,
   REDMINE_TARGET_USER_NAME,
+  withTeamAssigneeName,
 } from "@/lib/redmine-server";
-import { isRecord } from "@/lib/redmine";
+import {
+  isRecord,
+  REDMINE_TEAM_GROUP_ID,
+} from "@/lib/redmine";
 
 export const maxDuration = 300;
 
@@ -30,6 +34,10 @@ export async function GET(request: Request) {
     },
     {
       [`cf_${REDMINE_FOLLOW_UP_FIELD_ID}`]: REDMINE_TARGET_USER_NAME,
+      status_id: "*",
+    },
+    {
+      assigned_to_id: String(REDMINE_TEAM_GROUP_ID),
       status_id: "*",
     },
   ];
@@ -65,12 +73,17 @@ export async function GET(request: Request) {
             type: "batch",
             filterIndex,
             issues: page.issues.filter((issue) =>
-              issueBelongsToTarget(issue, context.currentUserId),
-            ),
+              issueBelongsToDashboard(
+                issue,
+                context.currentUserId,
+                REDMINE_TEAM_GROUP_ID,
+              ),
+            ).map(withTeamAssigneeName),
             loadedCount,
             totalCount: page.totalCount,
           });
         },
+        REDMINE_TEAM_GROUP_ID,
       )
         .then(async (result) => {
           if ("error" in result) {

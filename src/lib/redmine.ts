@@ -3,6 +3,9 @@ export interface RedmineNamedEntity {
   name: string;
 }
 
+export const REDMINE_TEAM_GROUP_ID = 248;
+export const REDMINE_TEAM_GROUP_NAME = "Team PDL Retribusi";
+
 export interface RedmineCustomField {
   id: number;
   name: string;
@@ -95,7 +98,11 @@ export interface RedmineIssue {
   tracker: RedmineNamedEntity;
   status: RedmineNamedEntity;
   priority: RedmineNamedEntity;
+  author?: RedmineNamedEntity;
   assigned_to?: RedmineNamedEntity | null;
+  category?: RedmineNamedEntity | null;
+  fixed_version?: RedmineNamedEntity | null;
+  start_date?: string | null;
   custom_fields?: RedmineCustomField[];
   attachments?: RedmineIssueAttachment[];
   relations?: RedmineIssueRelation[];
@@ -103,6 +110,7 @@ export interface RedmineIssue {
   updated_on: string;
   created_on: string;
   due_date?: string | null;
+  estimated_hours?: number | null;
   done_ratio: number;
 }
 
@@ -205,9 +213,23 @@ export function isRedmineIssue(value: unknown): value is RedmineIssue {
     typeof value.updated_on === "string" &&
     typeof value.created_on === "string" &&
     typeof value.done_ratio === "number" &&
+    (value.author === undefined || isNamedEntity(value.author)) &&
     (value.assigned_to === undefined ||
       value.assigned_to === null ||
       isNamedEntity(value.assigned_to)) &&
+    (value.category === undefined ||
+      value.category === null ||
+      isNamedEntity(value.category)) &&
+    (value.fixed_version === undefined ||
+      value.fixed_version === null ||
+      isNamedEntity(value.fixed_version)) &&
+    (value.start_date === undefined ||
+      value.start_date === null ||
+      typeof value.start_date === "string") &&
+    (value.estimated_hours === undefined ||
+      value.estimated_hours === null ||
+      (typeof value.estimated_hours === "number" &&
+        Number.isFinite(value.estimated_hours))) &&
     (value.custom_fields === undefined ||
       (Array.isArray(value.custom_fields) &&
         value.custom_fields.every(isRedmineCustomField))) &&

@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import {
@@ -14,9 +15,9 @@ import {
   isRedmineIssueStatusesResponse,
   isRedmineStatusClosed,
   issueUrl,
-  type RedmineIssueBucket,
+  REDMINE_TEAM_GROUP_ID,
+  REDMINE_TEAM_GROUP_NAME,
   type RedmineIssue,
-  type RedmineIssueBucketCounts,
   type RedmineIssueJournal,
   type RedmineJournalDetail,
   type RedmineIssueStatus,
@@ -44,6 +45,30 @@ type TaskSortConfig = {
   column: TaskSortColumn;
   direction: TaskSortDirection;
 };
+type DashboardTaskTab =
+  | "support"
+  | "enhancement"
+  | "bug-fix"
+  | "team"
+  | "all";
+type DashboardCategoryTab = Exclude<DashboardTaskTab, "all" | "team">;
+
+interface DashboardTaskSection {
+  id: string;
+  label: string;
+  issues: RedmineIssue[];
+}
+
+const DASHBOARD_TABS = [
+  { value: "support", label: "Support" },
+  { value: "enhancement", label: "Enhancement" },
+  { value: "bug-fix", label: "Bug Fix" },
+  { value: "team", label: "Team" },
+  { value: "all", label: "All" },
+] as const satisfies readonly {
+  value: DashboardTaskTab;
+  label: string;
+}[];
 
 type IconName =
   | "grid"
@@ -92,18 +117,10 @@ interface IssueUpdatesResponse {
   redmineBaseUrl: string;
 }
 
-interface DailySummary {
+interface DailyTaskCount {
   date: string;
-  tasksCreatedToday: number;
-  openTasks: number;
-  highPriorityTasks: number;
-  closedTasks: number;
-}
-
-interface WeekdayTaskCount {
-  date: string;
-  weekday: string;
-  count: number;
+  assigneeCount: number;
+  followUpByCount: number;
 }
 
 function isIssueSnapshotMessage(value: unknown): value is IssueSnapshotMessage {
@@ -118,7 +135,9 @@ function isIssueSnapshotMessage(value: unknown): value is IssueSnapshotMessage {
     return (
       typeof value.filterIndex === "number" &&
       Number.isSafeInteger(value.filterIndex) &&
-      (value.filterIndex === 0 || value.filterIndex === 1) &&
+      (value.filterIndex === 0 ||
+        value.filterIndex === 1 ||
+        value.filterIndex === 2) &&
       Array.isArray(value.issues) &&
       value.issues.every(isRedmineIssue) &&
       typeof value.loadedCount === "number" &&
@@ -282,9 +301,8 @@ function issueIsAssignedToTarget(issue: RedmineIssue) {
   );
 }
 
-function issueIsOwnedByTarget(issue: RedmineIssue) {
+function issueIsFollowUpByTarget(issue: RedmineIssue) {
   return (
-    issueIsAssignedToTarget(issue) ||
     issue.custom_fields?.some(
       (field) =>
         field.id === REDMINE_FOLLOW_UP_FIELD_ID &&
@@ -293,6 +311,14 @@ function issueIsOwnedByTarget(issue: RedmineIssue) {
           REDMINE_TARGET_USER_NAME.toLocaleLowerCase("en"),
     ) === true
   );
+}
+
+function issueIsAssignedToTeam(issue: RedmineIssue) {
+  return issue.assigned_to?.id === REDMINE_TEAM_GROUP_ID;
+}
+
+function issueIsOwnedByTarget(issue: RedmineIssue) {
+  return issueIsAssignedToTarget(issue) || issueIsFollowUpByTarget(issue);
 }
 
 function issueStatusIsClosed(
@@ -347,25 +373,133 @@ function getStatusTransitions(
   };
 }
 
-function issueMatchesBucket(
-  issue: RedmineIssue,
-  bucket: RedmineIssueBucket,
+function issueIsNewTask(issue: RedmineIssue) {
+  return (
+    issueIsAssignedToTarget(issue) &&
+    ["new", "in progress", "pending"].includes(
+      normalizedStatusName(issue.status.name),
+    )
+  );
+}
+
+function getDashboardTabIssues(
+  issues: RedmineIssue[],
+  tab: DashboardTaskTab,
   statuses: RedmineIssueStatus[],
 ) {
-  const status = issue.status.name.trim().toLocaleLowerCase("en");
-  if (bucket === "new-task") {
-    return (
-      issueIsAssignedToTarget(issue) &&
-      ["new", "in progress", "pending"].includes(status)
+  if (tab === "team") return issues.filter(issueIsAssignedToTeam);
+  if (tab === "all") {
+    return issues.filter(
+      (issue) => issueIsOwnedByTarget(issue) || issueIsAssignedToTeam(issue),
     );
   }
-  if (bucket === "ready-to-test") return status === "ready to test";
-  if (bucket === "deploy") return ["deploy", "deployed"].includes(status);
-  if (bucket === "not-completed") {
-    return issueIsOwnedByTarget(issue) && !issueStatusIsClosed(issue, statuses);
+  const ownedIssues = issues.filter(issueIsOwnedByTarget);
+
+  const trackerIssues = ownedIssues.filter(
+    (issue) => normalizedStatusName(issue.tracker.name) === tab.replace("-", " "),
+  );
+  if (tab !== "support") return trackerIssues;
+
+  return trackerIssues.filter((issue) => {
+    const status = normalizedStatusName(issue.status.name);
+    return (
+      ["new", "in progress", "pending"].includes(status) ||
+      issueStatusIsClosed(issue, statuses)
+    );
+  });
+}
+
+function getDashboardStatusSections(
+  tab: DashboardCategoryTab,
+  issues: RedmineIssue[],
+  statuses: RedmineIssueStatus[],
+): DashboardTaskSection[] {
+  const filterStatus = (statusName: string) =>
+    issues.filter(
+      (issue) => normalizedStatusName(issue.status.name) === statusName,
+    );
+
+  if (tab === "support") {
+    return [
+      { id: "support-new", label: "New", issues: filterStatus("new") },
+      {
+        id: "support-in-progress",
+        label: "In Progress",
+        issues: filterStatus("in progress"),
+      },
+      {
+        id: "support-pending",
+        label: "Pending",
+        issues: filterStatus("pending"),
+      },
+      {
+        id: "support-closed",
+        label: "Closed",
+        issues: issues.filter((issue) =>
+          issueStatusIsClosed(issue, statuses),
+        ),
+      },
+    ];
   }
-  if (bucket === "completed") return issueStatusIsClosed(issue, statuses);
-  return issueIsOwnedByTarget(issue);
+
+  if (tab === "enhancement") {
+    return [
+      {
+        id: "enhancement-ready-to-test",
+        label: "Ready to test",
+        issues: filterStatus("ready to test"),
+      },
+      {
+        id: "enhancement-testing",
+        label: "Testing",
+        issues: filterStatus("testing"),
+      },
+      {
+        id: "enhancement-deployed",
+        label: "Deployed",
+        issues: filterStatus("deployed"),
+      },
+      {
+        id: "enhancement-all",
+        label: "All",
+        issues,
+      },
+    ];
+  }
+
+  return [
+    {
+      id: "bug-fix-ready-to-test",
+      label: "Ready to test",
+      issues: filterStatus("ready to test"),
+    },
+    {
+      id: "bug-fix-testing",
+      label: "Testing",
+      issues: filterStatus("testing"),
+    },
+    {
+      id: "bug-fix-deployed",
+      label: "Deployed",
+      issues: filterStatus("deployed"),
+    },
+    {
+      id: "bug-fix-all",
+      label: "All",
+      issues,
+    },
+  ];
+}
+
+function getDashboardActiveTaskCount(
+  tab: DashboardCategoryTab,
+  issues: RedmineIssue[],
+  statuses: RedmineIssueStatus[],
+) {
+  const excludedSectionId = tab === "support" ? "support-closed" : `${tab}-all`;
+  return getDashboardStatusSections(tab, issues, statuses)
+    .filter((section) => section.id !== excludedSectionId)
+    .reduce((total, section) => total + section.issues.length, 0);
 }
 
 function getEnteredNotificationBucket(
@@ -378,8 +512,8 @@ function getEnteredNotificationBucket(
   const current = normalizedStatusName(issue.status.name);
 
   if (
-    issueMatchesBucket(issue, "new-task", []) &&
-    (!previousIssue || !issueMatchesBucket(previousIssue, "new-task", []))
+    issueIsNewTask(issue) &&
+    (!previousIssue || !issueIsNewTask(previousIssue))
   ) {
     return "new-task";
   }
@@ -430,180 +564,126 @@ function dateInTimeZone(value: string, timeZone: string) {
   return `${values.get("year")}-${values.get("month")}-${values.get("day")}`;
 }
 
-function getIssueBucketCounts(
-  issues: RedmineIssue[],
-  statuses: RedmineIssueStatus[],
-): RedmineIssueBucketCounts {
-  return {
-    "new-task": issues.filter((issue) =>
-      issueMatchesBucket(issue, "new-task", statuses),
-    ).length,
-    "ready-to-test": issues.filter((issue) =>
-      issueMatchesBucket(issue, "ready-to-test", statuses),
-    ).length,
-    deploy: issues.filter((issue) =>
-      issueMatchesBucket(issue, "deploy", statuses),
-    ).length,
-    "not-completed": issues.filter((issue) =>
-      issueMatchesBucket(issue, "not-completed", statuses),
-    ).length,
-    completed: issues.filter((issue) =>
-      issueMatchesBucket(issue, "completed", statuses),
-    ).length,
-    all: issues.filter((issue) => issueMatchesBucket(issue, "all", statuses))
-      .length,
-  };
-}
-
-function buildDailySummary(
-  issues: RedmineIssue[],
-  statuses: RedmineIssueStatus[],
-): DailySummary | null {
-  const today = dateInTimeZone(new Date().toISOString(), SUMMARY_TIME_ZONE);
-  const nonOpenStatusIds = new Set(
-    statuses
-      .filter((status) => status.is_closed === true)
-      .map((status) => status.id),
-  );
-  const closedStatusIds = new Set(
-    statuses
-      .filter(
-        (status) => status.name.trim().toLocaleLowerCase("en") === "closed",
-      )
-      .map((status) => status.id),
-  );
-  if (closedStatusIds.size === 0) return null;
-
-  const todaysIssues = issues.filter(
-    (issue) =>
-      issueIsAssignedToTarget(issue) &&
-      dateInTimeZone(issue.created_on, SUMMARY_TIME_ZONE) === today,
-  );
-  return {
-    date: today,
-    tasksCreatedToday: todaysIssues.length,
-    openTasks: todaysIssues.filter(
-      (issue) => !nonOpenStatusIds.has(issue.status.id),
-    ).length,
-    highPriorityTasks: todaysIssues.filter((issue) =>
-      /urgent|immediate|critical|high/i.test(issue.priority.name),
-    ).length,
-    closedTasks: todaysIssues.filter((issue) =>
-      closedStatusIds.has(issue.status.id),
-    ).length,
-  };
-}
-
 function addDaysToDateKey(dateKey: string, days: number) {
   const date = new Date(`${dateKey}T00:00:00.000Z`);
   date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().slice(0, 10);
 }
 
-function getWeekStartDateKey(dateKey: string) {
-  const date = new Date(`${dateKey}T00:00:00.000Z`);
-  const daysSinceMonday = (date.getUTCDay() + 6) % 7;
-  return addDaysToDateKey(dateKey, -daysSinceMonday);
+const MIN_CHART_RANGE_DAYS = 7;
+const MAX_CHART_RANGE_DAYS = 31;
+
+function getCurrentJakartaDateKey() {
+  return dateInTimeZone(new Date().toISOString(), SUMMARY_TIME_ZONE);
 }
 
-function getCurrentJakartaWeekStart() {
-  return getWeekStartDateKey(
-    dateInTimeZone(new Date().toISOString(), SUMMARY_TIME_ZONE),
-  );
+function getMonthStartDateKey(dateKey: string) {
+  return `${dateKey.slice(0, 7)}-01`;
 }
 
-function getAvailableWeekStarts(
-  assignedIssues: RedmineIssue[],
-  currentWeekStart: string,
-) {
-  if (!currentWeekStart) return [];
+function getMonthEndDateKey(dateKey: string) {
+  const [year, month] = dateKey.split("-").map(Number);
+  return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+}
 
-  const createdDates = assignedIssues
-    .map((issue) => dateInTimeZone(issue.created_on, SUMMARY_TIME_ZONE))
-    .filter(Boolean);
-  const earliestDate = createdDates.sort()[0];
-  const earliestWeekStart = earliestDate
-    ? getWeekStartDateKey(earliestDate)
-    : currentWeekStart;
-  const oldestWeekStart =
-    earliestWeekStart > currentWeekStart ? currentWeekStart : earliestWeekStart;
-  const weekStarts: string[] = [];
+function getInclusiveDateCount(startDate: string, endDate: string) {
+  if (!startDate || !endDate) return 0;
+  const start = new Date(`${startDate}T00:00:00.000Z`).getTime();
+  const end = new Date(`${endDate}T00:00:00.000Z`).getTime();
+  return Math.floor((end - start) / 86_400_000) + 1;
+}
+
+function buildDailyTaskCounts(
+  issues: RedmineIssue[],
+  startDate: string,
+  endDate: string,
+): DailyTaskCount[] {
+  const counts = new Map<
+    string,
+    { assigneeCount: number; followUpByCount: number }
+  >();
 
   for (
-    let weekStart = currentWeekStart;
-    weekStart >= oldestWeekStart;
-    weekStart = addDaysToDateKey(weekStart, -7)
+    let date = startDate;
+    date && date <= endDate;
+    date = addDaysToDateKey(date, 1)
   ) {
-    weekStarts.push(weekStart);
+    counts.set(date, { assigneeCount: 0, followUpByCount: 0 });
   }
 
-  return weekStarts;
-}
-
-function buildWeeklyTaskCounts(
-  assignedIssues: RedmineIssue[],
-  weekStart: string,
-): WeekdayTaskCount[] {
-  const weekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
-  const dates = weekdays.map((_, index) => addDaysToDateKey(weekStart, index));
-  const counts = new Map(dates.map((date) => [date, 0]));
-
-  for (const issue of assignedIssues) {
+  for (const issue of issues) {
     const createdDate = dateInTimeZone(issue.created_on, SUMMARY_TIME_ZONE);
-    if (counts.has(createdDate)) {
-      counts.set(createdDate, (counts.get(createdDate) ?? 0) + 1);
-    }
+    const dateCount = counts.get(createdDate);
+    if (!dateCount) continue;
+
+    if (issueIsAssignedToTarget(issue)) dateCount.assigneeCount += 1;
+    if (issueIsFollowUpByTarget(issue)) dateCount.followUpByCount += 1;
   }
 
-  return dates.map((date, index) => ({
-    date,
-    weekday: weekdays[index],
-    count: counts.get(date) ?? 0,
-  }));
+  return Array.from(counts, ([date, dateCount]) => ({ date, ...dateCount }));
 }
 
-function formatWeekRange(weekStart: string) {
-  const formatter = new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-  const monday = new Date(`${weekStart}T00:00:00.000Z`);
-  const friday = new Date(`${addDaysToDateKey(weekStart, 4)}T00:00:00.000Z`);
-  return `${formatter.format(monday)} – ${formatter.format(friday)}`;
-}
-
-function formatWeekdayDate(dateKey: string) {
+function formatChartDate(dateKey: string, options: Intl.DateTimeFormatOptions) {
   return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
+    ...options,
     timeZone: "UTC",
   }).format(new Date(`${dateKey}T00:00:00.000Z`));
 }
 
-function getWeeklyChartGeometry(counts: WeekdayTaskCount[]) {
-  const width = 720;
+function getDailyChartGeometry(counts: DailyTaskCount[]) {
+  const width = Math.max(720, 92 + Math.max(0, counts.length - 1) * 32);
   const left = 52;
   const right = 28;
   const top = 24;
   const bottom = 190;
-  const maximum = Math.max(1, ...counts.map(({ count }) => count));
+  const dateStep =
+    (width - left - right) / Math.max(1, counts.length - 1);
+  const barWidth = Math.min(18, Math.max(10, dateStep * 0.28));
+  const barGap = Math.min(4, dateStep * 0.08);
+  const maximum = Math.max(
+    1,
+    ...counts.flatMap(({ assigneeCount, followUpByCount }) => [
+      assigneeCount,
+      followUpByCount,
+    ]),
+  );
   const tickValues = Array.from(
     new Set([0, Math.ceil(maximum / 2), maximum]),
   ).sort((leftValue, rightValue) => leftValue - rightValue);
   const getY = (value: number) =>
     top + ((maximum - value) / maximum) * (bottom - top);
-  const points = counts.map((item, index) => ({
+  const getBars = (
+    key: "assigneeCount" | "followUpByCount",
+    series: "assignee" | "follow-up",
+  ) =>
+    counts.map((item, index) => {
+      const centerX = left + index * dateStep;
+      const height = (item[key] / maximum) * (bottom - top);
+      return {
+        ...item,
+        count: item[key],
+        x:
+          series === "assignee"
+            ? centerX - barGap / 2 - barWidth
+            : centerX + barGap / 2,
+        y: bottom - height,
+        width: barWidth,
+        height,
+      };
+    });
+  const assigneeBars = getBars("assigneeCount", "assignee");
+  const followUpByBars = getBars("followUpByCount", "follow-up");
+  const datePoints = counts.map((item, index) => ({
     ...item,
-    x: left + (index * (width - left - right)) / (counts.length - 1),
-    y: getY(item.count),
+    x: left + index * dateStep,
   }));
 
   return {
-    points,
+    width,
+    datePoints,
+    assigneeBars,
+    followUpByBars,
     tickValues: tickValues.map((value) => ({ value, y: getY(value) })),
-    polyline: points.map(({ x, y }) => `${x},${y}`).join(" "),
   };
 }
 
@@ -657,6 +737,103 @@ function relativeTime(value: string) {
     Math.round(elapsed / Number(unit[1])),
     unit[0] as Intl.RelativeTimeFormatUnit,
   );
+}
+
+function formatIssueMetadataValue(value: unknown): string | null {
+  if (typeof value === "string") return value.trim() || null;
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? String(value) : null;
+  }
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (Array.isArray(value)) {
+    const values = value.flatMap((item) => {
+      if (typeof item === "string") return item.trim() ? [item.trim()] : [];
+      if (typeof item === "number" && Number.isFinite(item)) {
+        return [String(item)];
+      }
+      if (typeof item === "boolean") return [item ? "Yes" : "No"];
+      return [];
+    });
+    return values.length > 0 ? values.join(", ") : null;
+  }
+  return null;
+}
+
+function formatIssueDetailDate(value?: string | null) {
+  if (!value) return null;
+  const date = new Date(`${value.slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(date);
+}
+
+function normalizeIssueMetadataLabel(label: string) {
+  return label
+    .normalize("NFC")
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/:\s*$/, "")
+    .toLocaleLowerCase("en");
+}
+
+function getIssueMetadata(issue: RedmineIssue) {
+  const customFieldValue = (label: string) => {
+    const field = issue.custom_fields?.find(
+      ({ name }) =>
+        normalizeIssueMetadataLabel(name) ===
+        normalizeIssueMetadataLabel(label),
+    );
+    return formatIssueMetadataValue(field?.value) ?? "";
+  };
+  const estimatedHours =
+    issue.estimated_hours === null || issue.estimated_hours === undefined
+      ? ""
+      : `${issue.estimated_hours} hours`;
+
+  return {
+    left: [
+      { label: "Status", value: issue.status.name },
+      { label: "Priority", value: issue.priority.name },
+      { label: "Assignee", value: issue.assigned_to?.name ?? "" },
+      { label: "Target version", value: issue.fixed_version?.name ?? "" },
+      { label: "Tipe Task", value: customFieldValue("Tipe Task") },
+      { label: "Requester", value: customFieldValue("Requester") },
+      { label: "Request Date", value: customFieldValue("Request Date") },
+      { label: "Request Via", value: customFieldValue("Request Via") },
+      { label: "V-Tax Product", value: customFieldValue("V-Tax Product") },
+      { label: "Poin", value: customFieldValue("Poin") },
+      { label: "VToken", value: customFieldValue("VToken") },
+    ],
+    right: [
+      {
+        label: "Start date",
+        value: formatIssueDetailDate(issue.start_date) ?? "",
+      },
+      { label: "Due date", value: formatIssueDetailDate(issue.due_date) ?? "" },
+      { label: "% Done", value: `${issue.done_ratio}%` },
+      { label: "Estimated time", value: estimatedHours },
+      {
+        label: "Test-Failed Cycle",
+        value: customFieldValue("Test-Failed Cycle"),
+      },
+      { label: "Kategori Task", value: customFieldValue("Kategori Task") },
+      {
+        label: "Mitra Fee Based",
+        value: customFieldValue("Mitra Fee Based"),
+      },
+      { label: "Poin Support", value: customFieldValue("Poin Support") },
+      {
+        label: "Estimasi Waktu Pengerjaan",
+        value: customFieldValue("Estimasi Waktu Pengerjaan"),
+      },
+      { label: "Role", value: customFieldValue("Role") },
+      { label: "Actual Time", value: customFieldValue("Actual Time") },
+    ],
+  };
 }
 
 function formatFileSize(size?: number) {
@@ -823,17 +1000,15 @@ export default function Home() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const [liveError, setLiveError] = useState("");
-  const [bucket, setBucket] = useState<RedmineIssueBucket>("new-task");
+  const [dashboardTab, setDashboardTab] =
+    useState<DashboardTaskTab>("support");
   const [taskSearch, setTaskSearch] = useState("");
-  const [pageSize, setPageSize] = useState(5);
+  const [pageSize, setPageSize] = useState(10);
   const [page, setPage] = useState(1);
   const [snapshotComplete, setSnapshotComplete] = useState(false);
-  const [issueCounts, setIssueCounts] =
-    useState<RedmineIssueBucketCounts | null>(null);
-  const [dailySummary, setDailySummary] = useState<DailySummary | null>(null);
-  const [summaryError, setSummaryError] = useState("");
-  const [currentWeekStart, setCurrentWeekStart] = useState("");
-  const [selectedWeekStart, setSelectedWeekStart] = useState("");
+  const [chartStartDate, setChartStartDate] = useState("");
+  const [chartEndDate, setChartEndDate] = useState("");
+  const [chartRangeCustomized, setChartRangeCustomized] = useState(false);
   const [notificationPermission, setNotificationPermission] = useState<
     NotificationPermission | "unsupported"
   >("default");
@@ -922,8 +1097,6 @@ export default function Home() {
       if (allIssuesRef.current.length === 0) {
         setLoading(true);
         setRefreshing(false);
-        setIssueCounts(null);
-        setDailySummary(null);
       } else {
         setRefreshing(true);
       }
@@ -1018,20 +1191,6 @@ export default function Home() {
           );
           allIssuesRef.current = completeIssues;
           setAllIssues(completeIssues);
-          setIssueCounts(
-            getIssueBucketCounts(
-              completeIssues,
-              statusOptionsRef.current ?? [],
-            ),
-          );
-          const summary = buildDailySummary(
-            completeIssues,
-            statusOptionsRef.current ?? [],
-          );
-          setDailySummary(summary);
-          setSummaryError(
-            summary ? "" : "Redmine did not return a Closed issue status.",
-          );
           if (!liveCursor.current) {
             liveCursor.current = new Date().toISOString();
           }
@@ -1047,23 +1206,6 @@ export default function Home() {
               ? caught.message
               : "An error occurred while loading tasks.",
           );
-          if (previousSnapshotComplete) {
-            const currentIssues = allIssuesRef.current;
-            setIssueCounts(
-              getIssueBucketCounts(
-                currentIssues,
-                statusOptionsRef.current ?? [],
-              ),
-            );
-            const summary = buildDailySummary(
-              currentIssues,
-              statusOptionsRef.current ?? [],
-            );
-            setDailySummary(summary);
-            setSummaryError(
-              summary ? "" : "Redmine did not return a Closed issue status.",
-            );
-          }
           return false;
         } finally {
           if (snapshotBuilding.current === buildingIssues) {
@@ -1090,32 +1232,23 @@ export default function Home() {
 
   useEffect(() => {
     let timer: number;
-    const initialWeekTimer = window.setTimeout(
-      () => setCurrentWeekStart(getCurrentJakartaWeekStart()),
-      0,
-    );
-    const scheduleNextDay = () => {
-      timer = window.setTimeout(() => {
-        setCurrentWeekStart(getCurrentJakartaWeekStart());
-        if (snapshotCompleteRef.current) {
-          const summary = buildDailySummary(
-            allIssuesRef.current,
-            statusOptionsRef.current ?? [],
-          );
-          setDailySummary(summary);
-          setSummaryError(
-            summary ? "" : "Redmine did not return a Closed issue status.",
-          );
-        }
-        scheduleNextDay();
-      }, millisecondsUntilJakartaMidnight());
+    const initializeDefaultRange = () => {
+      if (!chartRangeCustomized) {
+        const today = getCurrentJakartaDateKey();
+        setChartStartDate(getMonthStartDateKey(today));
+        setChartEndDate(getMonthEndDateKey(today));
+      }
+      timer = window.setTimeout(
+        initializeDefaultRange,
+        millisecondsUntilJakartaMidnight(),
+      );
     };
-    scheduleNextDay();
+    const initialTimer = window.setTimeout(initializeDefaultRange, 0);
     return () => {
-      window.clearTimeout(initialWeekTimer);
+      window.clearTimeout(initialTimer);
       window.clearTimeout(timer);
     };
-  }, []);
+  }, [chartRangeCustomized]);
 
   useEffect(() => {
     if (!snapshotComplete) return;
@@ -1207,15 +1340,6 @@ export default function Home() {
         if (hasNewTaskData || enteredCategories.length > 0) {
           setLastUpdated(payload.checkedAt);
         }
-        if (snapshotCompleteRef.current) {
-          const statuses = statusOptionsRef.current ?? [];
-          setIssueCounts(getIssueBucketCounts(nextIssues, statuses));
-          const summary = buildDailySummary(nextIssues, statuses);
-          setDailySummary(summary);
-          setSummaryError(
-            summary ? "" : "Redmine did not return a Closed issue status.",
-          );
-        }
 
         if (
           notificationPermissionRef.current === "granted" &&
@@ -1286,19 +1410,65 @@ export default function Home() {
     };
   }, [snapshotComplete]);
 
-  const bucketIssues = useMemo(
+  const dashboardTabCounts = useMemo(
+    () => {
+      const statuses = statusOptions ?? [];
+      const supportIssues = getDashboardTabIssues(
+        allIssues,
+        "support",
+        statuses,
+      );
+      const enhancementIssues = getDashboardTabIssues(
+        allIssues,
+        "enhancement",
+        statuses,
+      );
+      const bugFixIssues = getDashboardTabIssues(
+        allIssues,
+        "bug-fix",
+        statuses,
+      );
+
+      return {
+        support: getDashboardActiveTaskCount(
+          "support",
+          supportIssues,
+          statuses,
+        ),
+        enhancement: getDashboardActiveTaskCount(
+          "enhancement",
+          enhancementIssues,
+          statuses,
+        ),
+        "bug-fix": getDashboardActiveTaskCount(
+          "bug-fix",
+          bugFixIssues,
+          statuses,
+        ),
+        team: getDashboardTabIssues(allIssues, "team", statuses).length,
+        all: getDashboardTabIssues(allIssues, "all", statuses).length,
+      };
+    },
+    [allIssues, statusOptions],
+  );
+  const visibleDashboardTabs = DASHBOARD_TABS;
+  const activeDashboardTab = dashboardTab;
+
+  const tabIssues = useMemo(
     () =>
       sortIssues(
-        allIssues.filter((issue) =>
-          issueMatchesBucket(issue, bucket, statusOptions ?? []),
+        getDashboardTabIssues(
+          allIssues,
+          activeDashboardTab,
+          statusOptions ?? [],
         ),
       ),
-    [allIssues, bucket, statusOptions],
+    [activeDashboardTab, allIssues, statusOptions],
   );
   const normalizedTaskSearch = taskSearch.trim().toLocaleLowerCase("en");
   const searchedIssues = useMemo(() => {
-    if (!normalizedTaskSearch) return bucketIssues;
-    return bucketIssues.filter((issue) =>
+    if (!normalizedTaskSearch) return tabIssues;
+    return tabIssues.filter((issue) =>
       [
         String(issue.id),
         issue.subject,
@@ -1310,51 +1480,120 @@ export default function Home() {
         value.toLocaleLowerCase("en").includes(normalizedTaskSearch),
       ),
     );
-  }, [bucketIssues, normalizedTaskSearch]);
+  }, [normalizedTaskSearch, tabIssues]);
   const sortedIssues = useMemo(
     () =>
       sortConfig ? sortTaskIssues(searchedIssues, sortConfig) : searchedIssues,
     [searchedIssues, sortConfig],
   );
-  const lastPage = Math.max(1, Math.ceil(searchedIssues.length / pageSize));
-  const currentPage = Math.min(page, lastPage);
-  const issues = useMemo(
+  const statusSections = useMemo(
     () =>
-      sortedIssues.slice((currentPage - 1) * pageSize, currentPage * pageSize),
-    [sortedIssues, currentPage, pageSize],
+      activeDashboardTab === "all" || activeDashboardTab === "team"
+        ? []
+        : getDashboardStatusSections(
+            activeDashboardTab,
+            sortedIssues,
+            statusOptions ?? [],
+          ),
+    [activeDashboardTab, sortedIssues, statusOptions],
+  );
+  const categoryRows = useMemo(
+    () =>
+      statusSections.flatMap((section) =>
+        section.issues.map((issue) => ({
+          sectionId: section.id,
+          issue,
+        })),
+      ),
+    [statusSections],
+  );
+  const pageableRows =
+    activeDashboardTab === "all" || activeDashboardTab === "team"
+      ? sortedIssues.map((issue) => ({ sectionId: null, issue }))
+      : categoryRows;
+  const lastPage = Math.max(1, Math.ceil(pageableRows.length / pageSize));
+  const currentPage = Math.min(
+    activeDashboardTab === dashboardTab ? page : 1,
+    lastPage,
+  );
+  const pageRows = useMemo(
+    () =>
+      pageableRows.slice(
+        (currentPage - 1) * pageSize,
+        currentPage * pageSize,
+      ),
+    [currentPage, pageSize, pageableRows],
+  );
+  const issues =
+    activeDashboardTab === "all" || activeDashboardTab === "team"
+      ? pageRows.map(({ issue }) => issue)
+      : [];
+  const paginatedSections = useMemo(
+    () => {
+      const visibleSections = statusSections.flatMap((section) => {
+        const visibleIssues = pageRows
+          .filter((row) => row.sectionId === section.id)
+          .map(({ issue }) => issue);
+        return visibleIssues.length > 0
+          ? [{ ...section, visibleIssues }]
+          : [];
+      });
+
+      return visibleSections.map((section, index) => ({
+        ...section,
+        rowSlots:
+          section.visibleIssues.length +
+          (index === visibleSections.length - 1
+            ? pageSize - pageRows.length
+            : 0),
+      }));
+    },
+    [pageRows, pageSize, statusSections],
   );
   const expandedIssue =
     expandedIssueId === null
       ? null
       : (allIssues.find(({ id }) => id === expandedIssueId) ?? null);
+  const expandedIssueMetadata = expandedIssue
+    ? getIssueMetadata(expandedIssue)
+    : null;
   const expandedIssueTransitions = expandedIssue
     ? getStatusTransitions(expandedIssue, statusOptions ?? [])
     : { statuses: [], missing: [] };
+  const expandedIssueIsTeam =
+    expandedIssue !== null && issueIsAssignedToTeam(expandedIssue);
   const expandedIssueJournals = expandedIssue
     ? sortIssueJournals(expandedIssue.journals ?? [])
     : [];
   const hasMore = currentPage < lastPage;
-  const assignedIssuesForChart = useMemo(
-    () => allIssues.filter(issueIsAssignedToTarget),
-    [allIssues],
+  const pageRangeStart =
+    pageableRows.length === 0 ? 0 : (currentPage - 1) * pageSize + 1;
+  const pageRangeEnd = Math.min(currentPage * pageSize, pageableRows.length);
+  const chartRangeDayCount = getInclusiveDateCount(
+    chartStartDate,
+    chartEndDate,
   );
-  const weekStarts = useMemo(
-    () => getAvailableWeekStarts(assignedIssuesForChart, currentWeekStart),
-    [assignedIssuesForChart, currentWeekStart],
-  );
-  const selectedChartWeek = weekStarts.includes(selectedWeekStart)
-    ? selectedWeekStart
-    : currentWeekStart;
-  const weeklyTaskCounts = useMemo(
+  const chartRangeIsValid =
+    chartRangeDayCount >= MIN_CHART_RANGE_DAYS &&
+    chartRangeDayCount <= MAX_CHART_RANGE_DAYS;
+  const dailyTaskCounts = useMemo(
     () =>
-      selectedChartWeek
-        ? buildWeeklyTaskCounts(assignedIssuesForChart, selectedChartWeek)
+      chartRangeIsValid
+        ? buildDailyTaskCounts(allIssues, chartStartDate, chartEndDate)
         : [],
-    [assignedIssuesForChart, selectedChartWeek],
+    [allIssues, chartEndDate, chartRangeIsValid, chartStartDate],
   );
-  const weeklyChartGeometry = useMemo(
-    () => getWeeklyChartGeometry(weeklyTaskCounts),
-    [weeklyTaskCounts],
+  const dailyChartGeometry = useMemo(
+    () => getDailyChartGeometry(dailyTaskCounts),
+    [dailyTaskCounts],
+  );
+  const chartAssigneeTotal = dailyTaskCounts.reduce(
+    (total, { assigneeCount }) => total + assigneeCount,
+    0,
+  );
+  const chartFollowUpByTotal = dailyTaskCounts.reduce(
+    (total, { followUpByCount }) => total + followUpByCount,
+    0,
   );
 
   useEffect(() => {
@@ -1377,6 +1616,10 @@ export default function Home() {
       }
       return null;
     });
+    resetTablePages();
+  }
+
+  function resetTablePages() {
     setPage(1);
   }
 
@@ -1411,6 +1654,48 @@ export default function Home() {
           </span>
         </button>
       </th>
+    );
+  }
+
+  function renderTableColumnGroup() {
+    return (
+      <colgroup>
+        <col style={{ width: "43%" }} />
+        <col style={{ width: "13%" }} />
+        <col style={{ width: "12%" }} />
+        <col style={{ width: "10%" }} />
+        <col style={{ width: "10%" }} />
+        <col style={{ width: "9%" }} />
+        <col style={{ width: "3%" }} />
+      </colgroup>
+    );
+  }
+
+  function renderTaskTableHeader() {
+    return (
+      <div
+        className="ticket-table-wrap ticket-table-header-wrap"
+        role="region"
+        aria-label="Sortable task columns"
+        tabIndex={0}
+      >
+        <table className="ticket-table ticket-table-header">
+          {renderTableColumnGroup()}
+          <thead>
+            <tr>
+              <th>TASK</th>
+              {sortableHeader("status", "STATUS")}
+              {sortableHeader("priority", "PRIORITY")}
+              {sortableHeader("start-date", "START DATE")}
+              {sortableHeader("due-date", "DUE DATE")}
+              {sortableHeader("updated", "UPDATED")}
+              <th>
+                <span className="sr-only">Open task</span>
+              </th>
+            </tr>
+          </thead>
+        </table>
+      </div>
     );
   }
 
@@ -1547,33 +1832,41 @@ export default function Home() {
     }
   }
 
-  async function toggleIssueDetails(issue: RedmineIssue, trigger: HTMLElement) {
-    if (expandedIssueId === issue.id) {
-      closeIssueDetails();
-      return;
-    }
+  function toggleIssueDetails(issue: RedmineIssue) {
+    return async (event: ReactMouseEvent<HTMLButtonElement>) => {
+      if (expandedIssueId === issue.id) {
+        closeIssueDetails();
+        return;
+      }
 
-    issueDetailsRequest.current?.controller.abort();
-    detailTriggerRef.current = trigger;
-    const request: IssueDetailsRequest = {
-      issueId: issue.id,
-      controller: new AbortController(),
+      issueDetailsRequest.current?.controller.abort();
+      detailTriggerRef.current = event.currentTarget;
+      const request: IssueDetailsRequest = {
+        issueId: issue.id,
+        controller: new AbortController(),
+      };
+      issueDetailsRequest.current = request;
+      setExpandedIssueId(issue.id);
+      setIssueDetailsLoading(true);
+      setIssueDetailsError("");
+      setJournalAssigneeNames({});
+      setSaveError("");
+      void loadIssueDetails(issue, request);
+      if (issueIsAssignedToTeam(issue)) return;
+      try {
+        await loadStatusOptions();
+      } catch {
+        return;
+      }
     };
-    issueDetailsRequest.current = request;
-    setExpandedIssueId(issue.id);
-    setIssueDetailsLoading(true);
-    setIssueDetailsError("");
-    setJournalAssigneeNames({});
-    setSaveError("");
-    void loadIssueDetails(issue, request);
-    try {
-      await loadStatusOptions();
-    } catch {
-      return;
-    }
   }
 
   async function saveIssue(issue: RedmineIssue, targetStatus: RedmineIssueStatus) {
+    if (issueIsAssignedToTeam(issue)) {
+      setSaveError(`Tasks assigned to ${REDMINE_TEAM_GROUP_NAME} are read-only.`);
+      return;
+    }
+
     const selectedStatus = getStatusTransitions(
       issue,
       statusOptions ?? [],
@@ -1622,19 +1915,6 @@ export default function Home() {
         }
       }
       setAllIssues(nextIssues);
-      if (snapshotCompleteRef.current) {
-        setIssueCounts(
-          getIssueBucketCounts(nextIssues, statusOptionsRef.current ?? []),
-        );
-        const summary = buildDailySummary(
-          nextIssues,
-          statusOptionsRef.current ?? [],
-        );
-        setDailySummary(summary);
-        setSummaryError(
-          summary ? "" : "Redmine did not return a Closed issue status.",
-        );
-      }
       setLastUpdated(updatedIssue.updated_on);
       closeIssueDetails();
     } catch (caught) {
@@ -1667,6 +1947,158 @@ export default function Home() {
     }
   }
 
+  function renderTaskTable(
+    tableIssues: RedmineIssue[],
+    sectionLabel: string,
+    emptyMessage: string,
+    includeHeader = true,
+    rowSlots = 0,
+  ) {
+    return (
+      <div
+        className="ticket-table-wrap"
+        role="region"
+        aria-label={`Tasks in ${sectionLabel}`}
+        tabIndex={0}
+      >
+        <table className="ticket-table">
+          {renderTableColumnGroup()}
+          {includeHeader && (
+            <thead>
+              <tr>
+                <th>TASK</th>
+                {sortableHeader("status", "STATUS")}
+                {sortableHeader("priority", "PRIORITY")}
+                {sortableHeader("start-date", "START DATE")}
+                {sortableHeader("due-date", "DUE DATE")}
+                {sortableHeader("updated", "UPDATED")}
+                <th>
+                  <span className="sr-only">Open task</span>
+                </th>
+              </tr>
+            </thead>
+          )}
+          <tbody>
+            {loading && tableIssues.length === 0 ? (
+              <tr>
+                <td className="empty-cell loading-cell" colSpan={7}>
+                  <span className="table-loader" role="status">
+                    <span className="table-spinner" />
+                    <span>Loading all task data...</span>
+                  </span>
+                </td>
+              </tr>
+            ) : tableIssues.length === 0 ? (
+              <tr>
+                <td className="empty-cell" colSpan={7}>
+                  {error
+                    ? "Tasks could not be loaded. Check the Redmine connection and try again."
+                    : normalizedTaskSearch
+                      ? loading
+                        ? "No matching tasks have loaded yet. Results may appear as the snapshot continues loading."
+                        : `No tasks match “${taskSearch.trim()}” in ${sectionLabel}.`
+                      : emptyMessage}
+                </td>
+              </tr>
+            ) : (
+              tableIssues.map((issue) => (
+                <tr key={issue.id}>
+                  <td>
+                    <div className="ticket-cell">
+                      <button
+                        className="ticket-title-link"
+                        type="button"
+                        aria-label={`Open details for task ${issue.id}: ${issue.subject}`}
+                        aria-haspopup="dialog"
+                        aria-expanded={expandedIssueId === issue.id}
+                        onClick={toggleIssueDetails(issue)}
+                      >
+                        <span className="ticket-id">#{issue.id}</span>
+                        <span className="ticket-main">
+                          <strong>{issue.subject}</strong>
+                          <span>
+                            {issue.project.name}
+                            <i />
+                            {issue.tracker.name}
+                          </span>
+                        </span>
+                      </button>
+                    </div>
+                  </td>
+                  <td>
+                    <span
+                      className={`status-pill ${statusTone(issue.status.name)}`}
+                    >
+                      <span className="status-dot" />
+                      {issue.status.name}
+                    </span>
+                  </td>
+                  <td>
+                    <span
+                      className={`priority-label ${priorityTone(issue.priority.name)}`}
+                    >
+                      <span className="priority-mark">↑</span>
+                      {issue.priority.name}
+                    </span>
+                  </td>
+                  <td className="start-date">
+                    {formatDate(issue.created_on)}
+                  </td>
+                  <td className="due-date">
+                    {issue.due_date ? formatDate(issue.due_date) : "—"}
+                  </td>
+                  <td className="updated-cell">
+                    {relativeTime(issue.updated_on)}
+                  </td>
+                  <td>
+                    <a
+                      className="row-link"
+                      href={issueUrl(redmineBaseUrl, issue.id)}
+                      target="_blank"
+                      rel="noreferrer"
+                      aria-label={`Open task ${issue.id} in Redmine`}
+                    >
+                      <Icon name="arrow" size={16} />
+                    </a>
+                  </td>
+                </tr>
+              ))
+            )}
+            {Array.from(
+              {
+                length: Math.max(
+                  0,
+                  rowSlots -
+                    tableIssues.length -
+                    (tableIssues.length === 0 && rowSlots > 0 ? 1 : 0),
+                ),
+              },
+              (_, index) => (
+                <tr
+                  className="empty-placeholder-row"
+                  key={`empty-${index}`}
+                  aria-hidden="true"
+                >
+                  <td colSpan={7} />
+                </tr>
+              ),
+            )}
+          </tbody>
+        </table>
+        {(loading || refreshing) && tableIssues.length > 0 && (
+          <div className="table-loading-overlay" role="status">
+            <span className="table-spinner" />
+            <span>
+              {refreshing
+                ? "Refreshing all task data..."
+                : "Loading all task data..."}
+            </span>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <main className="app-shell">
       <section className="main-panel" id="tickets">
@@ -1685,64 +2117,54 @@ export default function Home() {
             </button>
           </div> */}
 
-          <div className="stats-grid">
-            <article className="stat-card">
-              <div className="stat-top">
-                <span className="stat-label">Tasks created today</span>
-                <span className="stat-icon violet">
-                  <Icon name="inbox" size={17} />
-                </span>
+          {notificationPermissionChecked &&
+            notificationPermission !== "granted" && (
+              <div
+                className={`notice notification-alert ${
+                  notificationPermission === "default"
+                    ? "info-notice"
+                    : "warning-notice"
+                }`}
+                role={
+                  notificationPermissionError ||
+                  notificationPermission !== "default"
+                    ? "alert"
+                    : "status"
+                }
+              >
+                <div className="notification-alert-copy">
+                  {notificationPermission === "default" ? (
+                    <span>
+                      Desktop notifications are off. Enable them to receive
+                      task alerts while this dashboard is open.
+                    </span>
+                  ) : notificationPermission === "denied" ? (
+                    <span>
+                      Notifications are blocked in this browser. Change this
+                      site&apos;s permissions in your browser settings to enable
+                      them.
+                    </span>
+                  ) : (
+                    <span>
+                      This browser does not support desktop notifications.
+                    </span>
+                  )}
+                  {notificationPermissionError && (
+                    <span>{notificationPermissionError}</span>
+                  )}
+                </div>
+                {notificationPermission === "default" && (
+                  <button
+                    className="button notification-cta"
+                    type="button"
+                    onClick={() => void requestNotificationPermission()}
+                  >
+                    <Icon name="bell" size={16} />
+                    Enable desktop notifications
+                  </button>
+                )}
               </div>
-              <div className="stat-value">
-                {dailySummary?.tasksCreatedToday ?? "—"}
-              </div>
-              <div className="stat-foot">
-                <span className="stat-dot violet-dot" /> Assigned to you ·
-                Jakarta time
-              </div>
-            </article>
-            <article className="stat-card">
-              <div className="stat-top">
-                <span className="stat-label">Open tasks created today</span>
-                <span className="stat-icon blue">
-                  <Icon name="clock" size={17} />
-                </span>
-              </div>
-              <div className="stat-value">{dailySummary?.openTasks ?? "—"}</div>
-              <div className="stat-foot">
-                <span className="stat-dot blue-dot" /> Across all statuses
-              </div>
-            </article>
-            <article className="stat-card">
-              <div className="stat-top">
-                <span className="stat-label">High priority created today</span>
-                <span className="stat-icon orange">
-                  <Icon name="alert" size={17} />
-                </span>
-              </div>
-              <div className="stat-value">
-                {dailySummary?.highPriorityTasks ?? "—"}
-              </div>
-              <div className="stat-foot">
-                <span className="stat-dot orange-dot" /> Across all statuses
-              </div>
-            </article>
-            <article className="stat-card">
-              <div className="stat-top">
-                <span className="stat-label">Closed tasks created today</span>
-                <span className="stat-icon green">
-                  <Icon name="check" size={17} />
-                </span>
-              </div>
-              <div className="stat-value">
-                {dailySummary?.closedTasks ?? "—"}
-              </div>
-              <div className="stat-foot">
-                <span className="stat-dot green-dot" /> Currently in Closed
-                status
-              </div>
-            </article>
-          </div>
+            )}
 
           <section className="ticket-section" aria-labelledby="ticket-heading">
             <div className="section-heading">
@@ -1756,23 +2178,6 @@ export default function Home() {
                 <p>Tasks assigned to you or listing you as Follow Up By.</p>
               </div>
               <div className="section-heading-tools">
-                {notificationPermissionChecked &&
-                  notificationPermission === "default" && (
-                    <button
-                      className="button notification-cta"
-                      type="button"
-                      onClick={() => void requestNotificationPermission()}
-                    >
-                      <Icon name="bell" size={16} />
-                      Enable desktop notifications
-                    </button>
-                  )}
-                {notificationPermission === "granted" && (
-                  <span className="notification-status">
-                    <Icon name="bell" size={15} />
-                    Desktop notifications enabled
-                  </span>
-                )}
                 <div className="task-search">
                   <Icon name="search" size={16} />
                   <input
@@ -1783,7 +2188,7 @@ export default function Home() {
                     value={taskSearch}
                     onChange={(event) => {
                       setTaskSearch(event.target.value);
-                      setPage(1);
+                      resetTablePages();
                     }}
                   />
                   {taskSearch && (
@@ -1793,7 +2198,7 @@ export default function Home() {
                       aria-label="Clear task search"
                       onClick={() => {
                         setTaskSearch("");
-                        setPage(1);
+                        resetTablePages();
                       }}
                     >
                       Clear
@@ -1803,46 +2208,10 @@ export default function Home() {
               </div>
             </div>
 
-            {summaryError && (
-              <div className="notice warning-notice" role="status">
-                {summaryError}
-              </div>
-            )}
-            {loading && issues.length > 0 && (
+            {loading && searchedIssues.length > 0 && (
               <div className="notice info-notice" role="status">
-                Showing tasks as they arrive. Tab counts will be complete when
-                the full snapshot finishes loading.
-              </div>
-            )}
-            {notificationPermission === "denied" && (
-              <div className="notice warning-notice">
-                Notifications are blocked in this browser. Change this
-                site&apos;s permissions in your browser settings to enable them.
-              </div>
-            )}
-            {notificationPermission === "unsupported" && (
-              <div className="notice warning-notice">
-                This browser does not support desktop notifications.
-              </div>
-            )}
-            {notificationPermission === "default" &&
-              notificationPermissionChecked && (
-                <div className="notice info-notice">
-                  Click “Enable desktop notifications” and allow notifications
-                  in your browser to receive task alerts while this dashboard is
-                  open in another tab.
-                </div>
-              )}
-            {notificationPermissionError && (
-              <div className="notice warning-notice" role="alert">
-                {notificationPermissionError}
-              </div>
-            )}
-            {notificationPermission === "granted" && (
-              <div className="notice info-notice">
-                Notifications are enabled for new tasks, Ready to test, and
-                Deploy status changes. Keep this dashboard open; background
-                browser tabs may check less frequently.
+                Showing tasks as they arrive. Category counts will be complete
+                when the full snapshot finishes loading.
               </div>
             )}
             {error && (
@@ -1850,7 +2219,7 @@ export default function Home() {
                 <Icon name="alert" size={17} />
                 <span>
                   {error}
-                  {issues.length > 0 && lastUpdated
+                  {searchedIssues.length > 0 && lastUpdated
                     ? ` Showing the last successfully loaded data from ${relativeTime(lastUpdated)}.`
                     : ""}
                 </span>
@@ -1868,31 +2237,22 @@ export default function Home() {
                 role="tablist"
                 aria-label="Task tabs"
               >
-                {(
-                  [
-                    ["new-task", "New task"],
-                    ["ready-to-test", "Ready to test"],
-                    ["deploy", "Deploy"],
-                    ["not-completed", "Not Completed"],
-                    ["completed", "Completed"],
-                    ["all", "All"],
-                  ] as const satisfies readonly [RedmineIssueBucket, string][]
-                ).map(([value, label]) => (
+                {visibleDashboardTabs.map(({ value, label }) => (
                   <button
-                    className={`filter-tab ${bucket === value ? "active" : ""}`}
+                    className={`filter-tab ${activeDashboardTab === value ? "active" : ""}`}
                     key={value}
                     onClick={() => {
-                      setBucket(value);
-                      setPage(1);
+                      setDashboardTab(value);
+                      resetTablePages();
                       setError("");
                     }}
                     role="tab"
-                    aria-selected={bucket === value}
+                    aria-selected={activeDashboardTab === value}
                     type="button"
                   >
                     {label}{" "}
                     <span className="filter-tab-count">
-                      ({issueCounts?.[value] ?? "—"})
+                      ({dashboardTabCounts[value]})
                     </span>
                   </button>
                 ))}
@@ -1925,131 +2285,57 @@ export default function Home() {
             <div className="mobile-table-hint" aria-hidden="true">
               Swipe horizontally to see all columns <span>→</span>
             </div>
-            <div
-              className="ticket-table-wrap"
-              role="region"
-              aria-label="Task table. Scroll horizontally to view all columns."
-              tabIndex={0}
-            >
-              <table className="ticket-table">
-                <thead>
-                  <tr>
-                    <th>TASK</th>
-                    {sortableHeader("status", "STATUS")}
-                    {sortableHeader("priority", "PRIORITY")}
-                    {sortableHeader("start-date", "START DATE")}
-                    {sortableHeader("due-date", "DUE DATE")}
-                    {sortableHeader("updated", "UPDATED")}
-                    <th>
-                      <span className="sr-only">Open task</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {loading && issues.length === 0 ? (
-                    <tr>
-                      <td className="empty-cell loading-cell" colSpan={7}>
-                        <span className="table-loader" role="status">
-                          <span className="table-spinner" />
-                          <span>Loading all task data...</span>
-                        </span>
-                      </td>
-                    </tr>
-                  ) : issues.length === 0 ? (
-                    <tr>
-                      <td className="empty-cell" colSpan={7}>
-                        {error
-                          ? "Tasks could not be loaded. Check the Redmine connection and try again."
-                          : normalizedTaskSearch
-                            ? loading
-                              ? "No matching tasks have loaded yet. Results may appear as the snapshot continues loading."
-                              : `No tasks match “${taskSearch.trim()}” in this tab.`
-                            : "No tasks found in this tab."}
-                      </td>
-                    </tr>
-                  ) : (
-                    issues.map((issue) => (
-                      <tr key={issue.id}>
-                        <td>
-                          <div className="ticket-cell">
-                            <button
-                              className="ticket-title-link"
-                              type="button"
-                              aria-label={`Open details for task ${issue.id}: ${issue.subject}`}
-                              aria-haspopup="dialog"
-                              aria-expanded={expandedIssueId === issue.id}
-                              onClick={(event) =>
-                                void toggleIssueDetails(
-                                  issue,
-                                  event.currentTarget,
-                                )
-                              }
-                            >
-                              <span className="ticket-id">#{issue.id}</span>
-                              <span className="ticket-main">
-                                <strong>{issue.subject}</strong>
-                                <span>
-                                  {issue.project.name}
-                                  <i />
-                                  {issue.tracker.name}
-                                </span>
-                              </span>
-                            </button>
-                          </div>
-                        </td>
-                        <td>
-                          <span
-                            className={`status-pill ${statusTone(issue.status.name)}`}
-                          >
-                            <span className="status-dot" />
-                            {issue.status.name}
+            {activeDashboardTab === "all" || activeDashboardTab === "team" ? (
+              renderTaskTable(
+                issues,
+                activeDashboardTab === "team" ? "Team" : "All",
+                "No tasks found in this tab.",
+                true,
+                pageSize,
+              )
+            ) : (
+              <>
+                {renderTaskTableHeader()}
+                <div className="status-task-sections">
+                  {paginatedSections.length > 0 ? (
+                    paginatedSections.map((section) => (
+                      <section
+                        className="status-task-section"
+                        key={section.id}
+                        aria-labelledby={`${section.id}-heading`}
+                      >
+                        <div className="status-task-section-heading">
+                          <h3 id={`${section.id}-heading`}>{section.label}</h3>
+                          <span className="status-task-section-count">
+                            {section.issues.length}
                           </span>
-                        </td>
-                        <td>
-                          <span
-                            className={`priority-label ${priorityTone(issue.priority.name)}`}
-                          >
-                            <span className="priority-mark">↑</span>
-                            {issue.priority.name}
-                          </span>
-                        </td>
-                        <td className="start-date">
-                          {formatDate(issue.created_on)}
-                        </td>
-                        <td className="due-date">
-                          {issue.due_date ? formatDate(issue.due_date) : "—"}
-                        </td>
-                        <td className="updated-cell">
-                          {relativeTime(issue.updated_on)}
-                        </td>
-                        <td>
-                          <a
-                            className="row-link"
-                            href={issueUrl(redmineBaseUrl, issue.id)}
-                            target="_blank"
-                            rel="noreferrer"
-                            aria-label={`Open task ${issue.id} in Redmine`}
-                          >
-                            <Icon name="arrow" size={16} />
-                          </a>
-                        </td>
-                      </tr>
+                        </div>
+                        {renderTaskTable(
+                          section.visibleIssues,
+                          section.label,
+                          "No tasks in this section.",
+                          false,
+                          section.rowSlots,
+                        )}
+                      </section>
                     ))
+                  ) : (
+                    <section className="status-task-section">
+                      <div className="status-task-section-heading">
+                        <h3>No matching tasks</h3>
+                      </div>
+                      {renderTaskTable(
+                        [],
+                        activeDashboardTab,
+                        "No tasks found in this tab.",
+                        false,
+                        pageSize,
+                      )}
+                    </section>
                   )}
-                </tbody>
-              </table>
-              {(loading || refreshing) && issues.length > 0 && (
-                <div className="table-loading-overlay" role="status">
-                  <span className="table-spinner" />
-                  <span>
-                    {refreshing
-                      ? "Refreshing all task data..."
-                      : "Loading all task data..."}
-                  </span>
                 </div>
-              )}
-            </div>
-
+              </>
+            )}
             <div className="table-footer">
               <div className="pagination-controls">
                 <label className="page-size-control">
@@ -2059,7 +2345,7 @@ export default function Home() {
                     value={pageSize}
                     onChange={(event) => {
                       setPageSize(Number(event.target.value));
-                      setPage(1);
+                      resetTablePages();
                       setError("");
                     }}
                   >
@@ -2078,7 +2364,9 @@ export default function Home() {
                 >
                   Previous
                 </button>
-                <span className="page-number">Page {currentPage}</span>
+                <span className="page-number">
+                  Page {currentPage} of {lastPage}
+                </span>
                 <button
                   className="pagination-button"
                   type="button"
@@ -2093,9 +2381,7 @@ export default function Home() {
                   className={`source-dot ${redmineBaseUrl ? "connected" : "pending"}`}
                 />
                 {redmineBaseUrl
-                  ? normalizedTaskSearch
-                    ? `Showing ${issues.length} of ${searchedIssues.length} matching tasks`
-                    : `Showing ${issues.length} tasks`
+                  ? `Showing ${pageRangeStart}–${pageRangeEnd} of ${pageableRows.length} rows`
                   : "Waiting for Redmine"}
               </span>
             </div>
@@ -2138,6 +2424,44 @@ export default function Home() {
                     </button>
                   </header>
                   <div className="ticket-details task-dialog-body">
+                    <section className="issue-summary">
+                      <p className="issue-summary-byline">
+                        {expandedIssue.author
+                          ? `Added by ${expandedIssue.author.name} ${relativeTime(expandedIssue.created_on)}. `
+                          : `Added ${relativeTime(expandedIssue.created_on)}. `}
+                        Updated {relativeTime(expandedIssue.updated_on)}.
+                      </p>
+                      {expandedIssueMetadata && (
+                        <div className="issue-metadata-grid">
+                          <dl className="issue-metadata-column">
+                            {expandedIssueMetadata.left.map(
+                              ({ label, value }) => (
+                                <div
+                                  className="issue-metadata-item"
+                                  key={label}
+                                >
+                                  <dt>{label}</dt>
+                                  <dd>{value}</dd>
+                                </div>
+                              ),
+                            )}
+                          </dl>
+                          <dl className="issue-metadata-column">
+                            {expandedIssueMetadata.right.map(
+                              ({ label, value }) => (
+                                <div
+                                  className="issue-metadata-item"
+                                  key={label}
+                                >
+                                  <dt>{label}</dt>
+                                  <dd>{value}</dd>
+                                </div>
+                              ),
+                            )}
+                          </dl>
+                        </div>
+                      )}
+                    </section>
                     <div className="detail-overview">
                       <div className="detail-main">
                         <section className="detail-section">
@@ -2247,52 +2571,74 @@ export default function Home() {
                           <span className="status-dot" />
                           {expandedIssue.status.name}
                         </span>
-                        {expandedIssueTransitions.statuses.length > 0 && (
-                          <div className="status-actions">
-                            <div className="detail-eyebrow">UPDATE STATUS</div>
-                            {expandedIssueTransitions.statuses.map((status) => (
-                              <button
-                                className="status-action-button"
-                                type="button"
-                                key={status.id}
-                                disabled={
-                                  issueDetailsLoading ||
-                                  statusOptionsLoading ||
-                                  savingIssueId === expandedIssue.id
-                                }
-                                onClick={() =>
-                                  void saveIssue(expandedIssue, status)
-                                }
-                              >
-                                {savingIssueId === expandedIssue.id
-                                  ? "Updating..."
-                                  : status.name}
-                                <span aria-hidden="true">→</span>
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                        {statusOptionsLoading && (
-                          <p className="detail-empty" role="status">
-                            Loading status actions...
+                        {expandedIssueIsTeam ? (
+                          <p className="detail-empty">
+                            Tasks assigned to {REDMINE_TEAM_GROUP_NAME} are
+                            read-only.
                           </p>
-                        )}
-                        {statusOptionsError && (
-                          <div className="detail-feedback error" role="alert">
-                            {statusOptionsError}
-                          </div>
-                        )}
-                        {!statusOptionsLoading &&
-                          expandedIssueTransitions.missing.length > 0 && (
-                            <div className="detail-feedback error" role="alert">
-                              Redmine is missing these statuses:{" "}
-                              {expandedIssueTransitions.missing.join(", ")}.
-                            </div>
-                          )}
-                        {saveError && (
-                          <div className="detail-feedback error" role="alert">
-                            {saveError}
-                          </div>
+                        ) : (
+                          <>
+                            {expandedIssueTransitions.statuses.length > 0 && (
+                              <div className="status-actions">
+                                <div className="detail-eyebrow">
+                                  UPDATE STATUS
+                                </div>
+                                {expandedIssueTransitions.statuses.map(
+                                  (status) => (
+                                    <button
+                                      className="status-action-button"
+                                      type="button"
+                                      key={status.id}
+                                      disabled={
+                                        issueDetailsLoading ||
+                                        statusOptionsLoading ||
+                                        savingIssueId === expandedIssue.id
+                                      }
+                                      onClick={() =>
+                                        void saveIssue(expandedIssue, status)
+                                      }
+                                    >
+                                      {savingIssueId === expandedIssue.id
+                                        ? "Updating..."
+                                        : status.name}
+                                      <span aria-hidden="true">→</span>
+                                    </button>
+                                  ),
+                                )}
+                              </div>
+                            )}
+                            {statusOptionsLoading && (
+                              <p className="detail-empty" role="status">
+                                Loading status actions...
+                              </p>
+                            )}
+                            {statusOptionsError && (
+                              <div
+                                className="detail-feedback error"
+                                role="alert"
+                              >
+                                {statusOptionsError}
+                              </div>
+                            )}
+                            {!statusOptionsLoading &&
+                              expandedIssueTransitions.missing.length > 0 && (
+                                <div
+                                  className="detail-feedback error"
+                                  role="alert"
+                                >
+                                  Redmine is missing these statuses:{" "}
+                                  {expandedIssueTransitions.missing.join(", ")}.
+                                </div>
+                              )}
+                            {saveError && (
+                              <div
+                                className="detail-feedback error"
+                                role="alert"
+                              >
+                                {saveError}
+                              </div>
+                            )}
+                          </>
                         )}
                       </aside>
                     </div>
@@ -2368,61 +2714,118 @@ export default function Home() {
           >
             <div className="weekly-chart-header">
               <div>
-                <h2 id="weekly-chart-heading">Tasks created per day</h2>
-                <p>Currently assigned to you · Monday–Friday · Jakarta time</p>
+                <h2 id="weekly-chart-heading">Task activity by day</h2>
+                <p>
+                  Assignee and Follow Up By · overlapping tasks count in both ·
+                  Jakarta time
+                </p>
               </div>
-              <label className="weekly-chart-filter">
-                <span>Week</span>
-                <select
-                  aria-label="Select chart week"
-                  value={weekStarts.length > 0 ? selectedChartWeek : ""}
-                  onChange={(event) => setSelectedWeekStart(event.target.value)}
-                  disabled={!snapshotComplete || weekStarts.length === 0}
-                >
-                  {weekStarts.length === 0 ? (
-                    <option value="">Loading weeks...</option>
-                  ) : (
-                    weekStarts.map((weekStart) => (
-                      <option key={weekStart} value={weekStart}>
-                        {weekStart === currentWeekStart ? "This week · " : ""}
-                        {formatWeekRange(weekStart)}
-                      </option>
-                    ))
-                  )}
-                </select>
-              </label>
+              <div className="weekly-chart-controls">
+                <label className="weekly-chart-date-filter">
+                  <span>From</span>
+                  <input
+                    type="date"
+                    aria-label="Chart start date"
+                    value={chartStartDate}
+                    min={
+                      chartEndDate
+                        ? addDaysToDateKey(
+                            chartEndDate,
+                            -(MAX_CHART_RANGE_DAYS - 1),
+                          )
+                        : undefined
+                    }
+                    max={
+                      chartEndDate
+                        ? addDaysToDateKey(
+                            chartEndDate,
+                            -(MIN_CHART_RANGE_DAYS - 1),
+                          )
+                        : undefined
+                    }
+                    onChange={(event) => {
+                      setChartRangeCustomized(true);
+                      setChartStartDate(event.target.value);
+                    }}
+                    disabled={!chartStartDate || !chartEndDate}
+                  />
+                </label>
+                <label className="weekly-chart-date-filter">
+                  <span>To</span>
+                  <input
+                    type="date"
+                    aria-label="Chart end date"
+                    value={chartEndDate}
+                    min={
+                      chartStartDate
+                        ? addDaysToDateKey(
+                            chartStartDate,
+                            MIN_CHART_RANGE_DAYS - 1,
+                          )
+                        : undefined
+                    }
+                    max={
+                      chartStartDate
+                        ? addDaysToDateKey(
+                            chartStartDate,
+                            MAX_CHART_RANGE_DAYS - 1,
+                          )
+                        : undefined
+                    }
+                    onChange={(event) => {
+                      setChartRangeCustomized(true);
+                      setChartEndDate(event.target.value);
+                    }}
+                    disabled={!chartStartDate || !chartEndDate}
+                  />
+                </label>
+              </div>
             </div>
-            {!snapshotComplete || !selectedChartWeek ? (
+            <p className="weekly-chart-range-hint">
+              Select a date range from 7 to 31 days. Defaults to the current
+              calendar month.
+            </p>
+            {!snapshotComplete || !chartStartDate || !chartEndDate ? (
               <div className="weekly-chart-empty" role="status">
                 {error
                   ? "The chart will be available when task data has loaded."
                   : "Loading task history for the chart..."}
               </div>
+            ) : !chartRangeIsValid ? (
+              <div className="weekly-chart-empty" role="status">
+                Select a date range from 7 to 31 days to display the chart.
+              </div>
             ) : (
               <figure className="weekly-chart-figure">
                 <svg
                   className="weekly-chart-svg"
-                  viewBox="0 0 720 255"
+                  style={{ minWidth: `${dailyChartGeometry.width}px` }}
+                  viewBox={`0 0 ${dailyChartGeometry.width} 255`}
                   role="img"
                   aria-labelledby="weekly-chart-svg-title weekly-chart-svg-description"
                 >
                   <title id="weekly-chart-svg-title">
-                    Tasks created each weekday
+                    Daily task activity for Assignee and Follow Up By
                   </title>
                   <desc id="weekly-chart-svg-description">
-                    {weeklyTaskCounts
+                    {`Assignee: ${dailyTaskCounts
                       .map(
-                        ({ weekday, count }) =>
-                          `${weekday}: ${count} ${count === 1 ? "task" : "tasks"}`,
+                        ({ date, assigneeCount }) =>
+                          `${formatChartDate(date, { month: "long", day: "numeric" })}: ${assigneeCount}`,
                       )
-                      .join(". ")}
+                      .join(", ")}. Follow Up By: ${dailyTaskCounts
+                      .map(
+                        ({ date, followUpByCount }) =>
+                          `${formatChartDate(date, { month: "long", day: "numeric" })}: ${followUpByCount}`,
+                      )
+                      .join(", ")}.`}
                   </desc>
-                  {weeklyChartGeometry.tickValues.map(({ value, y }) => (
+                  {dailyChartGeometry.tickValues.map(({ value, y }) => (
                     <g key={value}>
                       <line
                         className="weekly-chart-gridline"
                         x1="52"
-                        x2="692"
+                        x2={dailyChartGeometry.width - 28}
                         y1={y}
                         y2={y}
                       />
@@ -2436,56 +2839,84 @@ export default function Home() {
                       </text>
                     </g>
                   ))}
-                  <polyline
-                    className="weekly-chart-line"
-                    points={weeklyChartGeometry.polyline}
-                  />
-                  {weeklyChartGeometry.points.map((point) => (
-                    <g key={point.date}>
-                      <circle
-                        className="weekly-chart-point"
-                        cx={point.x}
-                        cy={point.y}
-                        r="5"
-                      >
-                        <title>
-                          {`${point.weekday}, ${formatWeekdayDate(point.date)}: ${point.count} ${point.count === 1 ? "task" : "tasks"}`}
-                        </title>
-                      </circle>
-                      <text
-                        className="weekly-chart-value"
-                        x={point.x}
-                        y={Math.max(point.y - 12, 12)}
-                        textAnchor="middle"
-                      >
-                        {point.count}
-                      </text>
-                      <text
-                        className="weekly-chart-day"
-                        x={point.x}
-                        y="220"
-                        textAnchor="middle"
-                      >
-                        {point.weekday.slice(0, 3)}
-                      </text>
-                      <text
-                        className="weekly-chart-date"
-                        x={point.x}
-                        y="240"
-                        textAnchor="middle"
-                      >
-                        {formatWeekdayDate(point.date)}
-                      </text>
-                    </g>
+                  {dailyChartGeometry.assigneeBars.map((bar) => (
+                    <rect
+                      className="weekly-chart-bar weekly-chart-bar-assignee"
+                      key={`assignee-${bar.date}`}
+                      x={bar.x}
+                      y={bar.y}
+                      width={bar.width}
+                      height={bar.height}
+                      rx="2"
+                    >
+                      <title>
+                        {`Assignee · ${formatChartDate(bar.date, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}: ${bar.count} ${bar.count === 1 ? "task" : "tasks"}`}
+                      </title>
+                    </rect>
+                  ))}
+                  {dailyChartGeometry.followUpByBars.map((bar) => (
+                    <rect
+                      className="weekly-chart-bar weekly-chart-bar-follow-up"
+                      key={`follow-up-${bar.date}`}
+                      x={bar.x}
+                      y={bar.y}
+                      width={bar.width}
+                      height={bar.height}
+                      rx="2"
+                    >
+                      <title>
+                        {`Follow Up By · ${formatChartDate(bar.date, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}: ${bar.count} ${bar.count === 1 ? "task" : "tasks"}`}
+                      </title>
+                    </rect>
+                  ))}
+                  {dailyChartGeometry.datePoints.map(({ date, x }) => (
+                    <text
+                      className="weekly-chart-date"
+                      key={date}
+                      x={x}
+                      y="230"
+                      textAnchor="middle"
+                    >
+                      {formatChartDate(date, { day: "numeric" })}
+                    </text>
                   ))}
                 </svg>
+                <div
+                  className="weekly-chart-legend"
+                  role="list"
+                  aria-label="Chart legend"
+                >
+                  <span role="listitem">
+                    <span
+                      className="weekly-chart-legend-mark assignee"
+                      aria-hidden="true"
+                    />
+                    Assignee
+                  </span>
+                  <span role="listitem">
+                    <span
+                      className="weekly-chart-legend-mark follow-up"
+                      aria-hidden="true"
+                    />
+                    Follow Up By
+                  </span>
+                </div>
                 <figcaption className="weekly-chart-caption">
-                  {formatWeekRange(selectedChartWeek)} ·{" "}
-                  {weeklyTaskCounts.reduce(
-                    (total, item) => total + item.count,
-                    0,
-                  )}{" "}
-                  tasks created
+                  <span>
+                    {formatChartDate(chartStartDate, {
+                      month: "short",
+                      day: "numeric",
+                      year: "numeric",
+                    })}{" "}
+                    –{" "}
+                    {formatChartDate(chartEndDate, {
+                      month: "short",
+                      day: "numeric",
+                      year: "numeric",
+                    })}
+                  </span>
+                  <span>Assignee: {chartAssigneeTotal} tasks</span>
+                  <span>Follow Up By: {chartFollowUpByTotal} tasks</span>
                 </figcaption>
               </figure>
             )}

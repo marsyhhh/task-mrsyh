@@ -5,6 +5,7 @@ import {
   REDMINE_FOLLOW_UP_FIELD_ID,
   REDMINE_TARGET_USER_NAME,
 } from "@/lib/redmine-server";
+import { REDMINE_TEAM_GROUP_ID } from "@/lib/redmine";
 
 const CURSOR_OVERLAP_MS = 1_000;
 
@@ -39,21 +40,29 @@ export async function GET(request: Request) {
   if ("error" in contextResult) return contextResult.error;
 
   const context = contextResult.value;
+  const filters: Record<string, string>[] = [
+    {
+      assigned_to_id: String(context.currentUserId),
+      status_id: "*",
+      updated_on: `>=${cursor}`,
+    },
+    {
+      [`cf_${REDMINE_FOLLOW_UP_FIELD_ID}`]: REDMINE_TARGET_USER_NAME,
+      status_id: "*",
+      updated_on: `>=${cursor}`,
+    },
+    {
+      assigned_to_id: String(REDMINE_TEAM_GROUP_ID),
+      status_id: "*",
+      updated_on: `>=${cursor}`,
+    },
+  ];
   const result = await fetchOwnedIssues(
     context,
-    [
-      {
-        assigned_to_id: String(context.currentUserId),
-        status_id: "*",
-        updated_on: `>=${cursor}`,
-      },
-      {
-        [`cf_${REDMINE_FOLLOW_UP_FIELD_ID}`]: REDMINE_TARGET_USER_NAME,
-        status_id: "*",
-        updated_on: `>=${cursor}`,
-      },
-    ],
+    filters,
     request.signal,
+    undefined,
+    REDMINE_TEAM_GROUP_ID,
   );
   if ("error" in result) return result.error;
 

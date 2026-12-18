@@ -6,6 +6,8 @@ import {
   isRedmineIssue,
   isRedmineIssueStatus,
   isRedmineStatusClosed,
+  REDMINE_TEAM_GROUP_ID,
+  REDMINE_TEAM_GROUP_NAME,
   type RedmineIssue,
   type RedmineIssueBucket,
   type RedmineIssueStatus,
@@ -508,6 +510,7 @@ export async function fetchOwnedIssues(
   filters: Record<string, string>[],
   signal?: AbortSignal,
   onPage?: RedmineIssuePageListener,
+  teamGroupId?: number,
 ): Promise<Result<RedmineIssue[]>> {
   const results = await Promise.all(
     filters.map((filter, filterIndex) =>
@@ -525,10 +528,12 @@ export async function fetchOwnedIssues(
   for (const result of results) {
     if ("error" in result) continue;
     for (const issue of result.value) {
-      if (!issueBelongsToTarget(issue, context.currentUserId)) continue;
+      if (!issueBelongsToDashboard(issue, context.currentUserId, teamGroupId)) {
+        continue;
+      }
       const current = issuesById.get(issue.id);
       if (!current || Date.parse(issue.updated_on) > Date.parse(current.updated_on)) {
-        issuesById.set(issue.id, issue);
+        issuesById.set(issue.id, withTeamAssigneeName(issue));
       }
     }
   }
@@ -617,6 +622,38 @@ export function issueBelongsToTarget(
 ) {
   return issueIsAssignedToTarget(issue, currentUserId) ||
     issueHasTargetFollowUp(issue);
+}
+
+export function issueBelongsToDashboard(
+  issue: RedmineIssue,
+  currentUserId: number,
+  teamGroupId?: number,
+) {
+  return (
+    issueBelongsToTarget(issue, currentUserId) ||
+    (teamGroupId !== undefined &&
+      issueIsAssignedToTeamGroup(issue, teamGroupId))
+  );
+}
+
+export function withTeamAssigneeName(issue: RedmineIssue) {
+  if (issue.assigned_to?.id !== REDMINE_TEAM_GROUP_ID) return issue;
+  return {
+    ...issue,
+    assigned_to: {
+      ...issue.assigned_to,
+      name: REDMINE_TEAM_GROUP_NAME,
+    },
+  };
+}
+
+export function issueIsAssignedToTeamGroup(
+  issue: RedmineIssue,
+  teamGroupId: number,
+) {
+  return (
+    issue.assigned_to?.id === teamGroupId
+  );
 }
 
 export function issueIsAssignedToTarget(

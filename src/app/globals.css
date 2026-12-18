@@ -509,107 +509,6 @@ h1 {
   }
 }
 
-.stats-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 30px;
-}
-
-.stat-card {
-  min-height: 125px;
-  border: 1px solid #24252b;
-  border-radius: 8px;
-  background: linear-gradient(
-    145deg,
-    rgba(22, 23, 28, 0.95),
-    rgba(17, 18, 22, 0.94)
-  );
-  padding: 15px 16px 13px;
-}
-
-.stat-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.stat-label {
-  color: #90919b;
-  font-size: 13px;
-}
-
-.stat-icon {
-  display: grid;
-  width: 28px;
-  height: 28px;
-  place-items: center;
-  border: 1px solid;
-  border-radius: 7px;
-}
-
-.stat-icon.violet {
-  border-color: #393147;
-  background: #211d2a;
-  color: #b6a4ef;
-}
-
-.stat-icon.blue {
-  border-color: #293648;
-  background: #1a222d;
-  color: #8cb8e8;
-}
-
-.stat-icon.orange {
-  border-color: #443426;
-  background: #292117;
-  color: #e2ae74;
-}
-
-.stat-icon.green {
-  border-color: #2b4035;
-  background: #1b2821;
-  color: #8bccaa;
-}
-
-.stat-value {
-  margin-top: 8px;
-  color: #eeedf3;
-  font-size: 28px;
-  font-weight: 550;
-  letter-spacing: -0.8px;
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-}
-
-.stat-foot {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 10px;
-  color: #70717a;
-  font-size: 12px;
-}
-
-.stat-dot {
-  width: 5px;
-  height: 5px;
-}
-
-.violet-dot {
-  background: #a78ee9;
-}
-.blue-dot {
-  background: #7aaee1;
-}
-.orange-dot {
-  background: #dca06c;
-}
-.green-dot {
-  background: #78c496;
-}
-
 .ticket-section {
   overflow: hidden;
   border: 1px solid #25262c;
@@ -645,29 +544,40 @@ h1 {
   font-size: 12px;
 }
 
-.weekly-chart-filter {
+.weekly-chart-controls {
   display: flex;
   flex-shrink: 0;
-  align-items: center;
-  gap: 9px;
-  color: #90919b;
-  font-size: 12px;
+  align-items: flex-end;
+  gap: 10px;
 }
 
-.weekly-chart-filter select {
+.weekly-chart-date-filter {
+  display: grid;
+  gap: 5px;
+  color: #90919b;
+  font-size: 11px;
+}
+
+.weekly-chart-date-filter input {
   min-height: 34px;
-  max-width: min(320px, 55vw);
+  max-width: 165px;
   border: 1px solid #34313e;
   border-radius: 6px;
   background: #14151a;
   color: #e7e6ec;
   cursor: pointer;
-  padding: 0 10px;
+  padding: 0 8px;
 }
 
-.weekly-chart-filter select:focus-visible {
+.weekly-chart-date-filter input:focus-visible {
   outline: 2px solid #a18bf8;
   outline-offset: 2px;
+}
+
+.weekly-chart-range-hint {
+  margin: 10px 0 0;
+  color: #737580;
+  font-size: 11px;
 }
 
 .weekly-chart-figure {
@@ -695,35 +605,51 @@ h1 {
   font-size: 11px;
 }
 
-.weekly-chart-line {
-  fill: none;
-  stroke: #ad98f5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 3;
+.weekly-chart-bar-assignee {
+  fill: #ad98f5;
 }
 
-.weekly-chart-point {
-  fill: #c4b5fd;
-  stroke: #15151b;
-  stroke-width: 2;
+.weekly-chart-bar-follow-up {
+  fill: #5ec9b7;
 }
 
-.weekly-chart-value,
-.weekly-chart-day {
-  fill: #d9d4e9;
-  font-size: 12px;
+.weekly-chart-legend {
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  margin-top: 6px;
+  color: #a4a5ad;
+  font-size: 11px;
 }
 
-.weekly-chart-day {
-  font-weight: 600;
+.weekly-chart-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.weekly-chart-legend-mark {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+}
+
+.weekly-chart-legend-mark.assignee {
+  background: #ad98f5;
+}
+
+.weekly-chart-legend-mark.follow-up {
+  background: #5ec9b7;
 }
 
 .weekly-chart-caption {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 5px 16px;
   margin-top: 2px;
   color: #858791;
   font-size: 12px;
-  text-align: center;
 }
 
 .weekly-chart-empty {
@@ -843,15 +769,6 @@ h1 {
   background: #282232;
 }
 
-.notification-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  color: #8d89a0;
-  font-size: 12px;
-  white-space: nowrap;
-}
-
 .notice {
   display: flex;
   align-items: center;
@@ -862,6 +779,23 @@ h1 {
   padding: 9px 11px;
   font-size: 13px;
   line-height: 1.5;
+}
+
+.notification-alert {
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0 0 16px;
+}
+
+.notification-alert-copy {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+}
+
+.notification-alert .notification-cta {
+  flex: 0 0 auto;
 }
 
 .warning-notice {
@@ -958,7 +892,55 @@ h1 {
 
 .ticket-table-wrap {
   position: relative;
-  overflow-x: auto;
+  overflow-x: hidden;
+}
+
+.ticket-table-header-wrap {
+  margin: 14px 19px 0;
+  border: 1px solid #25262c;
+  border-radius: 7px;
+  background: #131419;
+}
+
+.ticket-table-header {
+  overflow: hidden;
+}
+
+.status-task-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 19px 0;
+}
+
+.status-task-section {
+  overflow: hidden;
+  border: 1px solid #25262c;
+  border-radius: 8px;
+  background: #131419;
+}
+
+.status-task-section-heading {
+  display: flex;
+  min-height: 43px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1px solid #23242a;
+  padding: 0 15px;
+}
+
+.status-task-section-heading h3 {
+  margin: 0;
+  color: #d7d4e0;
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.status-task-section-count {
+  color: #858791;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .mobile-table-hint {
@@ -967,6 +949,7 @@ h1 {
 
 .ticket-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   text-align: left;
   white-space: nowrap;
@@ -1039,11 +1022,15 @@ h1 {
   background: #17181d;
 }
 
+.ticket-table tbody tr.empty-placeholder-row:hover {
+  background: transparent;
+}
+
 .ticket-cell {
   display: flex;
   align-items: center;
   gap: 6px;
-  min-width: 300px;
+  min-width: 0;
 }
 
 .ticket-title-link {
@@ -1081,7 +1068,6 @@ h1 {
 
 .ticket-main strong {
   overflow: hidden;
-  max-width: 520px;
   color: #d7d6de;
   font-size: 13px;
   font-weight: 500;
@@ -1186,6 +1172,61 @@ h1 {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.issue-summary {
+  min-width: 0;
+  border: 1px solid #2a2931;
+  border-radius: 8px;
+  background: #111216;
+  padding: 15px 17px;
+}
+
+.issue-summary-byline {
+  margin: 0;
+  color: #858791;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.issue-metadata-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 28px;
+  margin: 12px 0 0;
+}
+
+.issue-metadata-column {
+  min-width: 0;
+  margin: 0;
+}
+
+.issue-metadata-item {
+  display: grid;
+  grid-template-columns: minmax(100px, 0.38fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  min-width: 0;
+  border-top: 1px solid #282930;
+  padding: 9px 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.issue-metadata-item dt {
+  color: #a7a5b0;
+  font-weight: 600;
+}
+
+.issue-metadata-item dt::after {
+  content: ":";
+}
+
+.issue-metadata-item dd {
+  min-width: 0;
+  margin: 0;
+  color: #dedde4;
+  overflow-wrap: anywhere;
 }
 
 .detail-overview {
@@ -1648,9 +1689,6 @@ h1 {
     padding-right: 26px;
     padding-left: 26px;
   }
-  .stats-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 @media (max-width: 760px) {
@@ -1723,13 +1761,6 @@ h1 {
     padding: 0 9px;
     font-size: 0;
   }
-  .stats-grid {
-    gap: 9px;
-  }
-  .stat-card {
-    min-height: 115px;
-    padding: 12px;
-  }
   .section-heading {
     flex-direction: column;
     align-items: flex-start;
@@ -1739,6 +1770,16 @@ h1 {
     width: 100%;
     flex-wrap: wrap;
     justify-content: flex-start;
+  }
+  .status-task-sections {
+    gap: 10px;
+    padding: 10px 12px 0;
+  }
+  .ticket-table-header-wrap {
+    margin: 10px 12px 0;
+  }
+  .status-task-section-heading {
+    padding: 0 12px;
   }
   .task-search {
     width: 100%;
@@ -1750,19 +1791,22 @@ h1 {
   .weekly-chart-header {
     flex-direction: column;
   }
-  .weekly-chart-filter {
-    justify-content: space-between;
+  .weekly-chart-controls {
+    width: 100%;
   }
-  .weekly-chart-filter select {
-    max-width: none;
+  .weekly-chart-date-filter {
     flex: 1;
   }
-  .notification-cta {
-    max-width: 40px;
-    overflow: hidden;
-    gap: 15px;
-    padding: 0 11px;
-    white-space: nowrap;
+  .weekly-chart-date-filter input {
+    width: 100%;
+    max-width: none;
+  }
+  .notification-alert {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .notification-alert .notification-cta {
+    align-self: flex-start;
   }
   .table-toolbar {
     padding: 0 13px;
@@ -1802,6 +1846,15 @@ h1 {
     gap: 17px;
     padding: 15px 13px;
   }
+  .issue-summary {
+    padding: 13px;
+  }
+  .issue-metadata-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .issue-metadata-item {
+    grid-template-columns: minmax(92px, 0.35fr) minmax(0, 1fr);
+  }
   .detail-overview {
     grid-template-columns: minmax(0, 1fr);
     gap: 18px;
@@ -1832,6 +1885,7 @@ h1 {
     padding-left: 13px;
   }
   .ticket-table-wrap {
+    overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-x: contain;
     scrollbar-width: thin;
@@ -1857,12 +1911,6 @@ h1 {
   .breadcrumbs svg,
   .search-box {
     display: none;
-  }
-  .stats-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .stat-label {
-    font-size: 12px;
   }
   .page-footer {
     font-size: 11px;

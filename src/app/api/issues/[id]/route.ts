@@ -3,17 +3,20 @@ import {
   isRecord,
   isValidEstimatedCompletionTime,
   isValidSupportPoints,
+  REDMINE_TEAM_GROUP_ID,
+  REDMINE_TEAM_GROUP_NAME,
   type RedmineIssue,
 } from "@/lib/redmine";
 import {
   fetchRedmineIssue,
   fetchRedmineUserName,
   getRedmineContext,
-  issueBelongsToTarget,
+  issueBelongsToDashboard,
   redmineEndpoint,
   redmineHttpError,
   requestRedmine,
   REDMINE_WRITE_TIMEOUT_MS,
+  withTeamAssigneeName,
 } from "@/lib/redmine-server";
 
 const SUPPORT_POINTS_FIELD_NAME = "Poin Support";
@@ -78,11 +81,16 @@ export async function GET(
     ["attachments", "relations", "journals"],
   );
   if ("error" in issueResult) return issueResult.error;
-  if (!issueBelongsToTarget(issueResult.value, redmineContext.currentUserId)) {
+  if (
+    !issueBelongsToDashboard(
+      issueResult.value,
+      redmineContext.currentUserId,
+      REDMINE_TEAM_GROUP_ID,
+    )
+  ) {
     return NextResponse.json(
       {
-        error:
-          "This issue is not assigned to Marsyah or listed under Follow Up By.",
+        error: "This issue is not assigned to Marsyah or Team PDL Retribusi, and is not listed under Follow Up By.",
       },
       { status: 404 },
     );
@@ -95,6 +103,7 @@ export async function GET(
       name,
     ]),
   );
+  groupNames.set(REDMINE_TEAM_GROUP_ID, REDMINE_TEAM_GROUP_NAME);
   const userIds = assigneeIds.filter(
     (assigneeId) => !groupNames.has(assigneeId),
   );
@@ -124,7 +133,10 @@ export async function GET(
   }
 
   return NextResponse.json(
-    { issue: issueResult.value, journalAssigneeNames },
+    {
+      issue: withTeamAssigneeName(issueResult.value),
+      journalAssigneeNames,
+    },
     { headers: { "Cache-Control": "no-store, max-age=0" } },
   );
 }
@@ -208,9 +220,18 @@ export async function PATCH(
     request.signal,
   );
   if ("error" in issueResult) return issueResult.error;
-  if (!issueBelongsToTarget(issueResult.value, redmineContext.currentUserId)) {
+  if (
+    !issueBelongsToDashboard(
+      issueResult.value,
+      redmineContext.currentUserId,
+      REDMINE_TEAM_GROUP_ID,
+    )
+  ) {
     return NextResponse.json(
-      { error: "This issue is not assigned to Marsyah or listed under Follow Up By." },
+      {
+        error:
+          "This issue is not assigned to Marsyah or Team PDL Retribusi, and is not listed under Follow Up By.",
+      },
       { status: 404 },
     );
   }
